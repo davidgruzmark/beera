@@ -2,7 +2,8 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="format-detection" content="telephone=no, email=no, address=no" />
     <meta name="theme-color" content="#f59e0b" />
     <title>Beera — Agile &amp; Kanban Workspace</title>
     
@@ -28,7 +29,7 @@
           <kbd class="cmd-kbd">⌘K</kbd>
         </button>
         <span class="top-bar-project-indicator" id="top-bar-sync-status" style="font-size: 0.78rem; gap: 6px; padding: 4px 10px;"></span>
-        <button class="btn btn-primary" id="btn-global-create-task" style="padding: 8px 14px; font-size: 0.85rem; display: inline-flex; align-items: center; gap: 6px; margin-inline-end: 8px;">
+        <button class="btn btn-primary top-bar-create-btn" id="btn-global-create-task">
           <span id="global-create-task-icon" style="display: flex;"></span>
           <span id="lbl-global-create-task">Create Task</span>
         </button>
@@ -63,7 +64,7 @@
       <aside id="sidebar-mount" style="position: relative;"></aside>
       
       <!-- Main Content viewport (Kanban Board / Dashboard Analytics) -->
-      <main id="content-mount" style="flex: 1; height: 100%; display: flex; flex-direction: column; overflow: hidden;"></main>
+      <main id="content-mount"></main>
       
     </div>
 
@@ -77,7 +78,7 @@
     <div class="modal-backdrop" id="sprint-modal-backdrop"></div>
 
     <!-- Authentication Modal -->
-    <div class="modal-backdrop" id="auth-modal-backdrop" style="z-index: 100;"></div>
+    <div class="modal-backdrop" id="auth-modal-backdrop"></div>
 
     <!-- Command Palette (Cmd+K / Ctrl+K) -->
     <div class="modal-backdrop" id="cmd-palette-backdrop" style="z-index: 1200;"></div>

@@ -107,7 +107,7 @@ export class Backlog {
 
     const dateRange =
       sprint.startDate || sprint.endDate
-        ? `<span style="font-size: 0.8rem; color: var(--text-muted);">${escapeHtml(sprint.startDate || '—')} → ${escapeHtml(sprint.endDate || '—')}</span>`
+        ? `<span dir="ltr" style="font-size: 0.8rem; color: var(--text-muted);">${escapeHtml(sprint.startDate || '—')} → ${escapeHtml(sprint.endDate || '—')}</span>`
         : '';
 
     const rowsHtml =
@@ -196,7 +196,7 @@ export class Backlog {
       ? `
         <div class="sprint-card" style="padding: 20px; border-color: var(--border-active);">
           <form id="form-create-sprint" style="display: flex; flex-direction: column; gap: 14px;">
-            <div style="display: grid; grid-template-columns: 1.5fr 1fr 1fr; gap: 12px;">
+            <div class="sprint-create-grid">
               <div class="form-group">
                 <label class="form-label" for="sprint-name-input">${t('sprint.name')}</label>
                 <input type="text" class="form-input" id="sprint-name-input" placeholder="${t('sprint.name.placeholder')}" required />
@@ -259,11 +259,11 @@ export class Backlog {
         </div>
 
         <div class="content-header-actions">
-          <button type="button" class="btn btn-secondary" id="btn-backlog-share" style="padding: 8px 14px; font-size: 0.85rem;">
+          <button type="button" class="btn btn-secondary header-action-btn" id="btn-backlog-share">
             ${Icons.users(15)}
             <span>${t('share.btn')}</span>
           </button>
-          <button type="button" class="btn btn-primary" id="btn-toggle-create-sprint" style="padding: 8px 14px; font-size: 0.85rem;">
+          <button type="button" class="btn btn-primary header-action-btn" id="btn-toggle-create-sprint">
             ${Icons.plus(15)}
             <span>${t('sprint.create')}</span>
           </button>

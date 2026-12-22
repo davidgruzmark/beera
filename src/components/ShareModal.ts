@@ -76,7 +76,7 @@ export class ShareModal {
               </span>
               <div style="display: flex; flex-direction: column; min-width: 0;">
                 <span style="font-weight: 600; font-size: 0.92rem; color: var(--text-primary);">${escapeHtml(member.profile.displayName)}</span>
-                <span style="font-size: 0.78rem; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis;">${escapeHtml(member.profile.email)}</span>
+                <span style="font-size: 0.78rem; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${escapeHtml(member.profile.email)}</span>
               </div>
             </div>
             <div style="display: flex; align-items: center; gap: 8px;">
@@ -123,7 +123,7 @@ export class ShareModal {
 
           <form id="form-invite-member" style="display: flex; flex-direction: column; gap: 10px;">
             <label class="form-label" for="invite-email-input">${t('share.invite.label')}</label>
-            <div style="display: flex; gap: 10px;">
+            <div class="share-invite-row">
               <input
                 type="email"
                 class="form-input"

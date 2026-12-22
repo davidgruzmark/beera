@@ -34,7 +34,7 @@ export class Sidebar {
     const state = store.getState();
     const activeProjectId = state.activeProjectId;
 
-    this.container.className = 'sidebar';
+    this.container.classList.add('sidebar');
     
     let projectsHtml = '';
     state.projects.forEach(project => {
@@ -47,7 +47,7 @@ export class Sidebar {
             <span class="project-key-badge">${escapeHtml(project.key)}</span>
           </div>
           ${state.projects.length > 1 ? `
-            <button class="project-delete-btn" data-project-id="${escapeHtml(project.id)}" title="${t('task.modal.delete')}">
+            <button class="project-delete-btn" data-project-id="${escapeHtml(project.id)}" title="${t('project.delete')}">
               ✕
             </button>
           ` : ''}
@@ -166,6 +166,7 @@ export class Sidebar {
     const langBtn = this.container.querySelector('#btn-toggle-lang');
     if (langBtn) {
       langBtn.addEventListener('click', () => {
+        window.dispatchEvent(new CustomEvent('close-mobile-sidebar'));
         store.toggleLanguage();
       });
     }
@@ -182,6 +183,7 @@ export class Sidebar {
     const newProjectBtn = this.container.querySelector('#btn-new-project');
     if (newProjectBtn) {
       newProjectBtn.addEventListener('click', () => {
+        window.dispatchEvent(new CustomEvent('close-mobile-sidebar'));
         window.dispatchEvent(new CustomEvent('open-new-project-modal'));
       });
     }

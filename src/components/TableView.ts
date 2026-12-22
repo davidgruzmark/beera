@@ -205,7 +205,7 @@ export class TableView {
     ].join('');
 
     const sprintOptions = [
-      `<option value="" ${!task.sprintId ? 'selected' : ''}>${t('sprint.backlog')}</option>`,
+      `<option value="" ${!task.sprintId ? 'selected' : ''}>${t('sprint.noSprint')}</option>`,
       ...project.sprints.map(
         s =>
           `<option value="${escapeHtml(s.id)}" ${task.sprintId === s.id ? 'selected' : ''}>${escapeHtml(s.name)}</option>`
@@ -479,7 +479,7 @@ export class TableView {
               ${t('board.mode.sprint')}
             </button>
           </div>
-          <button type="button" class="btn btn-secondary" id="btn-table-share" style="padding: 8px 14px; font-size: 0.85rem;">
+          <button type="button" class="btn btn-secondary header-action-btn" id="btn-table-share">
             ${Icons.users(15)}
             <span>${t('share.btn')}</span>
           </button>
@@ -626,6 +626,10 @@ export class TableView {
       trigger?.addEventListener('click', e => {
         e.stopPropagation();
         const isOpen = dropdown.classList.contains('open');
+        if (!isOpen) {
+          document.getElementById('profile-menu-container')?.classList.remove('open');
+          document.getElementById('top-bar-avatar')?.setAttribute('aria-expanded', 'false');
+        }
         this.container?.querySelectorAll('.beera-dropdown.open').forEach(d => {
           if (d !== dropdown) {
             d.classList.remove('open');

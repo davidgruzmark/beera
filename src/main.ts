@@ -56,21 +56,29 @@ class App {
 
     if (mobileMenuBtn) {
       mobileMenuBtn.innerHTML = Icons.menu(20);
+      mobileMenuBtn.setAttribute('aria-expanded', 'false');
       mobileMenuBtn.addEventListener('click', (e) => {
         e.stopPropagation();
         const isOpen = sidebarMount?.classList.contains('mobile-open');
         sidebarMount?.classList.toggle('mobile-open', !isOpen);
         sidebarBackdrop?.classList.toggle('active', !isOpen);
+        mobileMenuBtn.setAttribute('aria-expanded', String(!isOpen));
       });
     }
 
     const closeMobileSidebar = () => {
       sidebarMount?.classList.remove('mobile-open');
       sidebarBackdrop?.classList.remove('active');
+      mobileMenuBtn?.setAttribute('aria-expanded', 'false');
     };
 
     sidebarBackdrop?.addEventListener('click', closeMobileSidebar);
     window.addEventListener('close-mobile-sidebar', closeMobileSidebar);
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && sidebarMount?.classList.contains('mobile-open')) {
+        closeMobileSidebar();
+      }
+    });
 
     // Mount Task Detail Modal
     const taskModalBackdrop = document.getElementById('task-modal-backdrop');
@@ -112,6 +120,12 @@ class App {
       avatarBtn.addEventListener('click', (e) => {
         e.stopPropagation();
         const isOpen = profileContainer.classList.contains('open');
+        if (!isOpen) {
+          document.querySelectorAll('.beera-dropdown.open').forEach(d => {
+            d.classList.remove('open');
+            d.querySelector('.beera-dropdown-trigger')?.setAttribute('aria-expanded', 'false');
+          });
+        }
         profileContainer.classList.toggle('open', !isOpen);
         avatarBtn.setAttribute('aria-expanded', String(!isOpen));
       });
@@ -346,9 +360,15 @@ class App {
    */
   private translateProjectModal() {
     // Translate global Create Task button & Command Palette trigger
+    const createTaskLabel = t('nav.createTask');
     const globalCreateText = document.getElementById('lbl-global-create-task');
     if (globalCreateText) {
-      globalCreateText.textContent = store.getState().language === 'he' ? 'יצירת משימה' : 'Create Task';
+      globalCreateText.textContent = createTaskLabel;
+    }
+    const globalCreateBtn = document.getElementById('btn-global-create-task');
+    if (globalCreateBtn) {
+      globalCreateBtn.title = createTaskLabel;
+      globalCreateBtn.setAttribute('aria-label', createTaskLabel);
     }
     const cmdTriggerText = document.getElementById('lbl-cmd-trigger');
     if (cmdTriggerText) {
@@ -434,7 +454,7 @@ class App {
     const avatarEl = document.getElementById('top-bar-avatar');
     if (avatarEl) {
       avatarEl.textContent = initial;
-      avatarEl.title = `${displayName} (${userEmail || ''})`;
+      avatarEl.title = userEmail ? `${displayName} (${userEmail})` : displayName;
     }
 
     const menuAvatar = document.getElementById('profile-menu-avatar-initial');

@@ -81,7 +81,6 @@ export class Dashboard {
       done: completedTasks
     };
 
-    const isRtl = store.getState().language === 'he';
     const activeSprint = store.getActiveSprint(project);
 
     const totalStoryPoints = tasks.reduce((sum, task) => sum + (task.storyPoints || 0), 0);
@@ -171,7 +170,7 @@ export class Dashboard {
           <!-- Donut Chart: Status Distribution -->
           <div class="chart-card">
             <div class="chart-header">${t('dash.statusDist')}</div>
-            <div class="chart-container" style="flex-direction: ${isRtl ? 'row-reverse' : 'row'};">
+            <div class="chart-container">
               ${this.renderDonutChart(statusCounts, totalTasks)}
             </div>
           </div>
@@ -189,12 +188,12 @@ export class Dashboard {
         <!-- Hours tracking Summary -->
         <div class="stat-card" style="margin-top: 8px;">
           <div style="display: flex; flex-direction: column; gap: 8px; flex: 1;">
-            <div style="display: flex; justify-content: space-between; align-items: center; font-weight: 600;">
+            <div style="display: flex; justify-content: space-between; align-items: center; font-weight: 600; flex-wrap: wrap; gap: 8px;">
               <span style="display: inline-flex; align-items: center; gap: 6px;">
                 ${Icons.clock(16)}
-                <span>${t('dash.loggedHours')} vs ${t('dash.estimatedHours')}</span>
+                <span>${t('dash.loggedHours')} ${t('dash.vs')} ${t('dash.estimatedHours')}</span>
               </span>
-              <span>${totalLogged}h / ${totalEst}h</span>
+              <span dir="ltr">${totalLogged}h / ${totalEst}h</span>
             </div>
             <div class="time-progress-bar-bg" style="height: 12px; border-radius: 6px;">
               <div 
@@ -208,7 +207,7 @@ export class Dashboard {
         <!-- Agile Sprint & Team Workload Summary -->
         <div class="charts-grid">
           <div class="stat-card" style="flex-direction: column; align-items: stretch; gap: 12px;">
-            <div style="display: flex; justify-content: space-between; align-items: center;">
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
               <span style="font-weight: 700; display: inline-flex; align-items: center; gap: 8px;">
                 <span style="color: var(--primary); display: flex;">${Icons.sprint(16)}</span>
                 <span>${t('dash.activeSprint')}</span>
@@ -378,7 +377,7 @@ export class Dashboard {
 
     // X axis labels
     const xLabels = [
-      store.getState().language === 'he' ? 'צבר' : 'Backlog',
+      t('sprint.noSprint'),
       t('column.done'),
       t('column.review'),
       t('column.inprogress'),
@@ -389,7 +388,7 @@ export class Dashboard {
     coords.forEach((c, idx) => {
       labelsHtml += `
         <text class="chart-axis-text" x="${c.x}" y="${height - 2}" text-anchor="middle">${xLabels[idx]}</text>
-        <circle class="chart-point" cx="${c.x}" cy="${c.y}" r="6" title="Remaining: ${c.val} tasks" />
+        <circle class="chart-point" cx="${c.x}" cy="${c.y}" r="6"><title>${escapeHtml(t('dash.remaining'))}: ${c.val} ${escapeHtml(t('sprint.tasksCount'))}</title></circle>
       `;
     });
 

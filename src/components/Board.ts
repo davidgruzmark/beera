@@ -8,6 +8,7 @@ export class Board {
   private container: HTMLElement | null = null;
   private unsubscribe: (() => void) | null = null;
   private activeDragTaskId: string | null = null;
+  private handleOutsideClickBound: ((e: MouseEvent) => void) | null = null;
 
   constructor() {}
 
@@ -17,6 +18,10 @@ export class Board {
   }
 
   public unmount() {
+    if (this.handleOutsideClickBound) {
+      document.removeEventListener('click', this.handleOutsideClickBound);
+      this.handleOutsideClickBound = null;
+    }
     if (this.unsubscribe) {
       this.unsubscribe();
       this.unsubscribe = null;
@@ -157,7 +162,7 @@ export class Board {
               ${t('board.mode.sprint')}
             </button>
           </div>
-          <button type="button" class="btn btn-secondary" id="btn-board-share" style="padding: 8px 14px; font-size: 0.85rem;">
+          <button type="button" class="btn btn-secondary header-action-btn" id="btn-board-share">
             ${Icons.users(15)}
             <span>${t('share.btn')}</span>
           </button>
@@ -394,8 +399,8 @@ export class Board {
     if (task.estimatedHours > 0 || task.loggedHours > 0) {
       timeHtml = `
         <div class="meta-group" title="${t('task.modal.timeTracking')}" style="display: inline-flex; align-items: center; gap: 4px;">
-          ${Icons.clock(12)}
-          <span>${task.loggedHours}/${task.estimatedHours}h</span>
+          <span>${Icons.clock(12)}</span>
+          <span dir="ltr">${task.loggedHours}/${task.estimatedHours}h</span>
         </div>
       `;
     }
@@ -434,6 +439,7 @@ export class Board {
     }
 
     const taskType = task.taskType || 'task';
+    const hasMeta = Boolean(dueDateHtml || timeHtml || commentsHtml || pointsHtml || assigneeHtml);
 
     return `
       <div class="task-card" draggable="true" data-task-id="${escapeHtml(task.id)}">
@@ -454,6 +460,7 @@ export class Board {
         
         ${progressHtml}
 
+        ${hasMeta ? `
         <div class="task-card-meta">
           ${dueDateHtml}
           <div style="display: flex; align-items: center; gap: 8px; margin-inline-start: auto;">
@@ -463,6 +470,7 @@ export class Board {
             ${assigneeHtml}
           </div>
         </div>
+        ` : ''}
       </div>
     `;
   }
@@ -508,12 +516,21 @@ export class Board {
       });
     }
 
+    if (this.handleOutsideClickBound) {
+      document.removeEventListener('click', this.handleOutsideClickBound);
+      this.handleOutsideClickBound = null;
+    }
+
     // Custom Dropdown Trigger toggles
     this.container.querySelectorAll('.beera-dropdown').forEach(dropdown => {
       const trigger = dropdown.querySelector('.beera-dropdown-trigger');
       trigger?.addEventListener('click', (e) => {
         e.stopPropagation();
         const isOpen = dropdown.classList.contains('open');
+        if (!isOpen) {
+          document.getElementById('profile-menu-container')?.classList.remove('open');
+          document.getElementById('top-bar-avatar')?.setAttribute('aria-expanded', 'false');
+        }
         this.container?.querySelectorAll('.beera-dropdown.open').forEach(d => {
           if (d !== dropdown) {
             d.classList.remove('open');
@@ -526,7 +543,7 @@ export class Board {
     });
 
     // Close open dropdowns when clicking anywhere outside
-    const handleOutsideClick = (e: MouseEvent) => {
+    this.handleOutsideClickBound = (e: MouseEvent) => {
       this.container?.querySelectorAll('.beera-dropdown.open').forEach(d => {
         if (!d.contains(e.target as Node)) {
           d.classList.remove('open');
@@ -534,7 +551,7 @@ export class Board {
         }
       });
     };
-    document.addEventListener('click', handleOutsideClick);
+    document.addEventListener('click', this.handleOutsideClickBound);
 
     // Custom Priority filter items
     this.container.querySelectorAll('#dropdown-filter-priority .beera-dropdown-item').forEach(item => {

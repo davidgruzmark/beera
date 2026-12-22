@@ -9,6 +9,18 @@ export class TaskModal {
   private activeTaskId: string | null = null;
   private unsubscribe: (() => void) | null = null;
 
+  private handleOpenEventBound = (e: Event) => {
+    const customEvent = e as CustomEvent<{ taskId: string }>;
+    this.activeTaskId = customEvent.detail.taskId;
+    this.open();
+  };
+
+  private handleKeydownBound = (e: KeyboardEvent) => {
+    if (e.key === 'Escape' && this.backdrop?.classList.contains('active')) {
+      this.close();
+    }
+  };
+
   constructor() {}
 
   public mount(backdropElement: HTMLElement) {
@@ -16,16 +28,25 @@ export class TaskModal {
     this.bindGlobalEvents();
   }
 
+  public unmount() {
+    window.removeEventListener('open-task-modal', this.handleOpenEventBound);
+    window.removeEventListener('keydown', this.handleKeydownBound);
+    this.close();
+    this.backdrop = null;
+  }
+
   private bindGlobalEvents() {
-    window.addEventListener('open-task-modal', (e: Event) => {
-      const customEvent = e as CustomEvent<{ taskId: string }>;
-      this.activeTaskId = customEvent.detail.taskId;
-      this.open();
-    });
+    window.addEventListener('open-task-modal', this.handleOpenEventBound);
+    window.addEventListener('keydown', this.handleKeydownBound);
   }
 
   private open() {
     if (!this.backdrop) return;
+
+    if (this.unsubscribe) {
+      this.unsubscribe();
+      this.unsubscribe = null;
+    }
 
     // Subscribe to updates for this task specifically
     this.unsubscribe = store.subscribe(() => this.render());
@@ -72,9 +93,9 @@ export class TaskModal {
             type="text" 
             class="subtask-title-input" 
             value="${escapeHtml(st.title)}" 
-            placeholder="Subtask description..." 
+            placeholder="${t('task.modal.subtask.placeholder')}" 
           />
-          <button class="subtask-delete-btn" title="Delete Subtask">✕</button>
+          <button class="subtask-delete-btn" title="${t('task.modal.subtask.delete')}">✕</button>
         </div>
       `;
     });
@@ -131,8 +152,8 @@ export class TaskModal {
     this.backdrop.innerHTML = `
       <div class="modal-card">
         <div class="modal-header">
-          <div style="display: flex; align-items: center; gap: 12px;">
-            <span class="project-key-title" style="font-size: 0.95rem;">${escapeHtml(task.id)}</span>
+          <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
+            <span class="project-key-title" dir="ltr" style="font-size: 0.95rem;">${escapeHtml(task.id)}</span>
             <span style="font-size: 0.8rem; color: var(--text-muted);">
               ${t('task.modal.created')}: ${escapeHtml(createdStr)}
             </span>
@@ -151,7 +172,7 @@ export class TaskModal {
                 class="task-modal-title" 
                 id="task-title-edit" 
                 value="${escapeHtml(task.title)}" 
-                placeholder="Task Title"
+                placeholder="${t('task.modal.title.placeholder')}"
               />
 
               <!-- Description -->
@@ -205,7 +226,7 @@ export class TaskModal {
                   </button>
                 </div>
                 <div class="comment-history">
-                  ${commentsHtml || `<div style="text-align: center; color: var(--text-muted); padding: 16px; font-size: 0.9rem;">No activity yet.</div>`}
+                  ${commentsHtml || `<div style="text-align: center; color: var(--text-muted); padding: 16px; font-size: 0.9rem;">${t('task.modal.comments.empty')}</div>`}
                 </div>
               </div>
             </div>
@@ -330,7 +351,7 @@ export class TaskModal {
                   ${est > 0 || logged > 0 ? `
                     <div class="time-progress-container">
                       <div class="time-progress-header">
-                        <span>${logged} / ${est} hours</span>
+                        <span dir="ltr">${logged} / ${est} ${t('task.modal.time.hours')}</span>
                         <span>${est > 0 ? Math.round((logged/est)*100) : 100}%</span>
                       </div>
                       <div class="time-progress-bar-bg">
@@ -353,7 +374,7 @@ export class TaskModal {
           </div>
         </div>
 
-        <div class="modal-footer task-modal-footer" style="padding: 20px 32px; background: var(--bg-surface);">
+        <div class="modal-footer task-modal-footer">
           <button class="btn btn-danger" id="btn-delete-task" style="display: inline-flex; align-items: center; gap: 6px;">
             ${Icons.trash(14)}
             <span>${t('task.modal.delete')}</span>
