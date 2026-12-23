@@ -3,12 +3,27 @@ import { t } from '../i18n';
 import { Task, TaskPriority, TaskStatus, TaskType, AppFilters, Project } from '../types';
 import { Icons } from './Icons';
 import { escapeHtml, getSprintDaysRemaining } from '../utils';
+import {
+  VelocityDragController,
+  bindHoldToConfirm,
+  closeOriginAwareMenu,
+  observePillGliderResize,
+  openOriginAwareMenu,
+  positionPillGlider,
+  renderBoardSkeleton
+} from '../interactions';
 
 export class Board {
   private container: HTMLElement | null = null;
   private unsubscribe: (() => void) | null = null;
   private activeDragTaskId: string | null = null;
   private handleOutsideClickBound: ((e: MouseEvent) => void) | null = null;
+  private handleKeydownBound: ((e: KeyboardEvent) => void) | null = null;
+  private disposers: (() => void)[] = [];
+  private dragController = new VelocityDragController();
+  private wasSkeleton = false;
+  private hasMountedOnce = false;
+  private lastProjectId: string | null = null;
 
   constructor() {}
 
@@ -18,15 +33,26 @@ export class Board {
   }
 
   public unmount() {
+    this.clearDisposers();
+    this.dragController.stop();
     if (this.handleOutsideClickBound) {
       document.removeEventListener('click', this.handleOutsideClickBound);
       this.handleOutsideClickBound = null;
+    }
+    if (this.handleKeydownBound) {
+      document.removeEventListener('keydown', this.handleKeydownBound);
+      this.handleKeydownBound = null;
     }
     if (this.unsubscribe) {
       this.unsubscribe();
       this.unsubscribe = null;
     }
     this.container = null;
+  }
+
+  private clearDisposers() {
+    this.disposers.forEach(dispose => dispose());
+    this.disposers = [];
   }
 
   private getTypeIcon(type: TaskType): string {
@@ -52,10 +78,25 @@ export class Board {
     const state = store.getState();
     const project = store.getActiveProject();
 
+    if (state.isHydrating && !project) {
+      this.clearDisposers();
+      this.container.className = 'main-content';
+      this.container.innerHTML = renderBoardSkeleton();
+      this.wasSkeleton = true;
+      return;
+    }
+
     if (!project) {
+      this.clearDisposers();
+      this.wasSkeleton = false;
       this.renderEmptyState();
       return;
     }
+
+    const shouldHandoff = this.wasSkeleton || !this.hasMountedOnce || this.lastProjectId !== project.id;
+    this.wasSkeleton = false;
+    this.hasMountedOnce = true;
+    this.lastProjectId = project.id;
 
     this.container.className = 'main-content';
 
@@ -144,6 +185,9 @@ export class Board {
       }
     }
 
+    const hasSearch = state.filters.search.length > 0;
+    const isSearchExpanded = wasSearchFocused || hasSearch;
+
     // Headers and Toolbar HTML
     let html = `
       <div class="content-header">
@@ -154,7 +198,8 @@ export class Board {
         </div>
 
         <div class="content-header-actions">
-          <div class="board-mode-switcher">
+          <div class="board-mode-switcher" id="board-mode-switcher">
+            <span class="mode-pill-glider" id="board-mode-glider" aria-hidden="true"></span>
             <button type="button" class="mode-pill ${state.filters.boardScope === 'all' ? 'active' : ''}" data-scope="all">
               ${t('board.mode.all')}
             </button>
@@ -174,7 +219,7 @@ export class Board {
       <!-- Toolbar with Search and Custom Filters (Centered Arrows & Opens Below) -->
       <div class="toolbar">
         <div class="toolbar-filters">
-          <div class="search-input-wrapper">
+          <div class="search-input-wrapper ${isSearchExpanded ? 'expanded' : ''} ${hasSearch ? 'has-value' : ''}" id="board-search-wrapper">
             <span class="search-icon" style="display: flex; align-items: center;">${Icons.search(16)}</span>
             <input 
               type="text" 
@@ -183,6 +228,10 @@ export class Board {
               placeholder="${t('board.search')}" 
               value="${escapeHtml(state.filters.search)}" 
             />
+            <kbd class="search-shortcut-hint" aria-hidden="true">/</kbd>
+            <button type="button" class="search-clear-btn" id="btn-board-search-clear" aria-label="${escapeHtml(t('search.clear'))}" title="${escapeHtml(t('search.clear'))}">
+              ${Icons.close(13)}
+            </button>
           </div>
 
           <div class="beera-dropdown" id="dropdown-filter-priority">
@@ -225,7 +274,7 @@ export class Board {
       </div>
 
       <!-- Board columns viewport -->
-      <div class="board-viewport">
+      <div class="board-viewport ${shouldHandoff ? 'handoff-enter' : ''}">
     `;
 
     // Define columns
@@ -477,6 +526,18 @@ export class Board {
 
   private bindEvents() {
     if (!this.container) return;
+    this.clearDisposers();
+
+    // Tap Pill Glide for Board scope switcher
+    const modeSwitcher = this.container.querySelector('#board-mode-switcher') as HTMLElement | null;
+    const modeGlider = this.container.querySelector('#board-mode-glider') as HTMLElement | null;
+    if (modeSwitcher && modeGlider) {
+      const getActivePill = () => modeSwitcher.querySelector('.mode-pill.active') as HTMLElement | null;
+      positionPillGlider(modeSwitcher, modeGlider, getActivePill(), 'board-scope-glider', 'x');
+      this.disposers.push(
+        observePillGliderResize(modeSwitcher, modeGlider, getActivePill, 'board-scope-glider', 'x')
+      );
+    }
 
     // Mode switcher (All Tasks vs Active Sprint)
     this.container.querySelectorAll('.mode-pill').forEach(btn => {
@@ -498,64 +559,121 @@ export class Board {
       store.setView('backlog');
     });
 
-    // Complete Sprint CTA
-    const completeBtn = this.container.querySelector('#btn-board-complete-sprint');
-    completeBtn?.addEventListener('click', () => {
+    // Complete Sprint CTA (Hold to Confirm, no native confirm dialog)
+    const completeBtn = this.container.querySelector('#btn-board-complete-sprint') as HTMLElement | null;
+    if (completeBtn) {
       const sprintId = completeBtn.getAttribute('data-sprint-id');
-      if (sprintId && confirm(t('sprint.complete.confirm'))) {
-        store.completeSprint(sprintId);
+      if (sprintId) {
+        this.disposers.push(
+          bindHoldToConfirm(completeBtn, {
+            duration: 900,
+            variant: 'fill',
+            hintText: t('hold.hint'),
+            onConfirm: () => store.completeSprint(sprintId)
+          })
+        );
       }
-    });
+    }
 
-    // Search filter
-    const searchInput = this.container.querySelector('#board-search');
-    if (searchInput) {
+    // Search Expand & Filter
+    const searchWrapper = this.container.querySelector('#board-search-wrapper') as HTMLElement | null;
+    const searchInput = this.container.querySelector('#board-search') as HTMLInputElement | null;
+    const searchClearBtn = this.container.querySelector('#btn-board-search-clear') as HTMLButtonElement | null;
+
+    if (searchInput && searchWrapper) {
+      searchInput.addEventListener('focus', () => {
+        searchWrapper.classList.add('expanded');
+      });
+      searchInput.addEventListener('blur', () => {
+        if (searchInput.value.length === 0) {
+          searchWrapper.classList.remove('expanded');
+        }
+      });
       searchInput.addEventListener('input', (e) => {
         const val = (e.target as HTMLInputElement).value;
         store.setFilters({ search: val });
       });
+      searchInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          if (searchInput.value.length > 0) {
+            e.preventDefault();
+            e.stopPropagation();
+            store.setFilters({ search: '' });
+          } else {
+            searchInput.blur();
+          }
+        }
+      });
     }
+
+    searchClearBtn?.addEventListener('click', (e) => {
+      e.preventDefault();
+      store.setFilters({ search: '' });
+      const freshInput = this.container?.querySelector('#board-search') as HTMLInputElement | null;
+      freshInput?.focus();
+    });
 
     if (this.handleOutsideClickBound) {
       document.removeEventListener('click', this.handleOutsideClickBound);
       this.handleOutsideClickBound = null;
     }
+    if (this.handleKeydownBound) {
+      document.removeEventListener('keydown', this.handleKeydownBound);
+      this.handleKeydownBound = null;
+    }
 
-    // Custom Dropdown Trigger toggles
+    // Origin-Aware Custom Dropdown Trigger toggles
     this.container.querySelectorAll('.beera-dropdown').forEach(dropdown => {
-      const trigger = dropdown.querySelector('.beera-dropdown-trigger');
-      trigger?.addEventListener('click', (e) => {
+      const trigger = dropdown.querySelector('.beera-dropdown-trigger') as HTMLElement | null;
+      const menu = dropdown.querySelector('.beera-dropdown-menu') as HTMLElement | null;
+      if (!trigger || !menu) return;
+
+      trigger.addEventListener('click', (e) => {
         e.stopPropagation();
         const isOpen = dropdown.classList.contains('open');
         if (!isOpen) {
-          document.getElementById('profile-menu-container')?.classList.remove('open');
-          document.getElementById('top-bar-avatar')?.setAttribute('aria-expanded', 'false');
+          closeOriginAwareMenu(
+            document.getElementById('top-bar-avatar'),
+            document.getElementById('profile-menu-container')
+          );
+          this.container?.querySelectorAll('.beera-dropdown.open').forEach(d => {
+            if (d !== dropdown) {
+              closeOriginAwareMenu(
+                d.querySelector('.beera-dropdown-trigger'),
+                d as HTMLElement
+              );
+            }
+          });
+          openOriginAwareMenu(trigger, menu, dropdown as HTMLElement, e as MouseEvent);
+        } else {
+          closeOriginAwareMenu(trigger, dropdown as HTMLElement);
         }
-        this.container?.querySelectorAll('.beera-dropdown.open').forEach(d => {
-          if (d !== dropdown) {
-            d.classList.remove('open');
-            d.querySelector('.beera-dropdown-trigger')?.setAttribute('aria-expanded', 'false');
-          }
-        });
-        dropdown.classList.toggle('open', !isOpen);
-        trigger.setAttribute('aria-expanded', String(!isOpen));
       });
     });
 
-    // Close open dropdowns when clicking anywhere outside
+    // Close open dropdowns when clicking anywhere outside or pressing Escape
     this.handleOutsideClickBound = (e: MouseEvent) => {
       this.container?.querySelectorAll('.beera-dropdown.open').forEach(d => {
         if (!d.contains(e.target as Node)) {
-          d.classList.remove('open');
-          d.querySelector('.beera-dropdown-trigger')?.setAttribute('aria-expanded', 'false');
+          closeOriginAwareMenu(d.querySelector('.beera-dropdown-trigger'), d as HTMLElement);
         }
       });
     };
+    this.handleKeydownBound = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        this.container?.querySelectorAll('.beera-dropdown.open').forEach(d => {
+          closeOriginAwareMenu(d.querySelector('.beera-dropdown-trigger'), d as HTMLElement);
+        });
+      }
+    };
     document.addEventListener('click', this.handleOutsideClickBound);
+    document.addEventListener('keydown', this.handleKeydownBound);
 
     // Custom Priority filter items
     this.container.querySelectorAll('#dropdown-filter-priority .beera-dropdown-item').forEach(item => {
       item.addEventListener('click', () => {
+        const dropdown = item.closest('.beera-dropdown') as HTMLElement | null;
+        closeOriginAwareMenu(dropdown?.querySelector('.beera-dropdown-trigger') || null, dropdown);
         const val = item.getAttribute('data-value') as TaskPriority | 'all';
         store.setFilters({ priority: val });
       });
@@ -564,6 +682,8 @@ export class Board {
     // Custom Tag filter items
     this.container.querySelectorAll('#dropdown-filter-tag .beera-dropdown-item').forEach(item => {
       item.addEventListener('click', () => {
+        const dropdown = item.closest('.beera-dropdown') as HTMLElement | null;
+        closeOriginAwareMenu(dropdown?.querySelector('.beera-dropdown-trigger') || null, dropdown);
         const val = item.getAttribute('data-value') || 'all';
         store.setFilters({ tag: val });
       });
@@ -572,6 +692,8 @@ export class Board {
     // Custom Assignee filter items
     this.container.querySelectorAll('#dropdown-filter-assignee .beera-dropdown-item').forEach(item => {
       item.addEventListener('click', () => {
+        const dropdown = item.closest('.beera-dropdown') as HTMLElement | null;
+        closeOriginAwareMenu(dropdown?.querySelector('.beera-dropdown-trigger') || null, dropdown);
         const val = item.getAttribute('data-value') || 'all';
         store.setFilters({ assignee: val });
       });
@@ -601,7 +723,7 @@ export class Board {
       });
     });
 
-    // Drag and Drop Event Binding
+    // Drag and Drop Event Binding with Velocity Tilt ghost
     this.container.querySelectorAll('.task-card').forEach(card => {
       card.addEventListener('dragstart', (e) => {
         const dragEvent = e as DragEvent;
@@ -611,11 +733,13 @@ export class Board {
           dragEvent.dataTransfer.effectAllowed = 'move';
           dragEvent.dataTransfer.setData('text/plain', this.activeDragTaskId || '');
         }
+        this.dragController.start(card as HTMLElement, dragEvent);
       });
 
       card.addEventListener('dragend', () => {
         card.classList.remove('dragging');
         this.activeDragTaskId = null;
+        this.dragController.stop();
       });
     });
 
@@ -636,6 +760,7 @@ export class Board {
       column.addEventListener('drop', (e) => {
         e.preventDefault();
         column.classList.remove('drag-over');
+        this.dragController.stop();
         const dragEvent = e as DragEvent;
         const taskId = dragEvent.dataTransfer?.getData('text/plain') || this.activeDragTaskId;
         const targetStatus = column.getAttribute('data-column-status') as TaskStatus;

@@ -12,6 +12,7 @@ import { CommandPalette } from './components/CommandPalette';
 import { Icons } from './components/Icons';
 import { escapeHtml } from './utils';
 import { SyncStatus } from './types';
+import { closeOriginAwareMenu, openOriginAwareMenu } from './interactions';
 
 class App {
   private sidebar: Sidebar;
@@ -111,42 +112,41 @@ class App {
       this.commandPalette.open();
     });
 
-    // Profile Menu and Sign Out Trigger
+    // Profile Menu and Sign Out Trigger (Origin-Aware Menu)
     const profileContainer = document.getElementById('profile-menu-container');
     const avatarBtn = document.getElementById('top-bar-avatar');
+    const profileMenu = document.getElementById('profile-dropdown-menu');
     const profileSignOutBtn = document.getElementById('btn-profile-signout');
 
-    if (avatarBtn && profileContainer) {
+    if (avatarBtn && profileContainer && profileMenu) {
       avatarBtn.addEventListener('click', (e) => {
         e.stopPropagation();
         const isOpen = profileContainer.classList.contains('open');
         if (!isOpen) {
           document.querySelectorAll('.beera-dropdown.open').forEach(d => {
-            d.classList.remove('open');
-            d.querySelector('.beera-dropdown-trigger')?.setAttribute('aria-expanded', 'false');
+            closeOriginAwareMenu(d.querySelector('.beera-dropdown-trigger'), d as HTMLElement);
           });
+          openOriginAwareMenu(avatarBtn, profileMenu, profileContainer, e as MouseEvent);
+        } else {
+          closeOriginAwareMenu(avatarBtn, profileContainer);
         }
-        profileContainer.classList.toggle('open', !isOpen);
-        avatarBtn.setAttribute('aria-expanded', String(!isOpen));
       });
 
       document.addEventListener('click', (e) => {
         if (!profileContainer.contains(e.target as Node)) {
-          profileContainer.classList.remove('open');
-          avatarBtn.setAttribute('aria-expanded', 'false');
+          closeOriginAwareMenu(avatarBtn, profileContainer);
         }
       });
 
       document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape' && profileContainer.classList.contains('open')) {
-          profileContainer.classList.remove('open');
-          avatarBtn.setAttribute('aria-expanded', 'false');
+          closeOriginAwareMenu(avatarBtn, profileContainer);
         }
       });
     }
 
     profileSignOutBtn?.addEventListener('click', () => {
-      profileContainer?.classList.remove('open');
+      closeOriginAwareMenu(avatarBtn, profileContainer);
       void store.signOut();
     });
 
@@ -242,14 +242,60 @@ class App {
     const closeBtn = document.getElementById('btn-close-project-modal');
     const cancelBtn = document.getElementById('btn-cancel-project-modal');
     const form = document.getElementById('form-create-project') as HTMLFormElement;
+    const submitBtn = document.getElementById('btn-submit-project') as HTMLButtonElement | null;
+    const submitLabel = document.getElementById('lbl-submit-project');
+    const errorBanner = document.getElementById('project-modal-error');
+    const emojiTrigger = document.getElementById('btn-emoji-picker-trigger') as HTMLElement | null;
+    const pickerPopup = document.getElementById('emoji-picker-popup') as HTMLElement | null;
+    let closeTimer: number | null = null;
+    let errorResetTimer: number | null = null;
+
+    const resetSubmitState = () => {
+      if (closeTimer !== null) {
+        window.clearTimeout(closeTimer);
+        closeTimer = null;
+      }
+      if (errorResetTimer !== null) {
+        window.clearTimeout(errorResetTimer);
+        errorResetTimer = null;
+      }
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.classList.remove('is-loading', 'is-success', 'is-error');
+      }
+      if (submitLabel) {
+        submitLabel.textContent = t('project.btn.create');
+      }
+      if (errorBanner) {
+        errorBanner.textContent = '';
+        errorBanner.hidden = true;
+      }
+    };
+
+    const showProjectError = (msg: string) => {
+      if (errorBanner) {
+        errorBanner.textContent = msg;
+        errorBanner.hidden = false;
+      }
+      if (submitBtn) {
+        submitBtn.classList.remove('is-loading', 'is-success', 'is-error');
+        void submitBtn.offsetWidth;
+        submitBtn.classList.add('is-error');
+        if (errorResetTimer !== null) window.clearTimeout(errorResetTimer);
+        errorResetTimer = window.setTimeout(() => {
+          submitBtn.classList.remove('is-error');
+          errorResetTimer = null;
+        }, 650);
+      }
+    };
 
     const openModal = () => {
       if (backdrop) {
+        resetSubmitState();
         // Pre-fill a random emoji icon
         const icons = ['🚀', '💻', '🎨', '📊', '⚡', '🧠', '🎯', '🛠️', '📅', '📣', '🔒', '🌍', '🔑', '🏆', '📦', '💡', '🏷️', '💬', '👔', '🧩'];
         const randomIcon = icons[Math.floor(Math.random() * icons.length)];
         const iconInput = document.getElementById('project-icon-input') as HTMLInputElement;
-        const emojiTrigger = document.getElementById('btn-emoji-picker-trigger');
         
         if (iconInput) iconInput.value = randomIcon;
         if (emojiTrigger) emojiTrigger.textContent = randomIcon;
@@ -262,17 +308,15 @@ class App {
 
     const closeModal = () => {
       if (backdrop) {
+        resetSubmitState();
         backdrop.classList.remove('active');
         form.reset();
-        const pickerPopup = document.getElementById('emoji-picker-popup');
-        pickerPopup?.classList.remove('active');
+        closeOriginAwareMenu(emojiTrigger, pickerPopup, 'active');
       }
     };
 
-    // Populate and bind Emoji Picker
+    // Populate and bind Emoji Picker (Origin-Aware Menu)
     const emojis = ['🚀', '💻', '🎨', '📊', '⚡', '🧠', '🎯', '🛠️', '📅', '📣', '🔒', '🌍', '🔑', '🏆', '📦', '💡', '🏷️', '💬', '👔', '🧩'];
-    const pickerPopup = document.getElementById('emoji-picker-popup');
-    const emojiTrigger = document.getElementById('btn-emoji-picker-trigger');
     const iconInput = document.getElementById('project-icon-input') as HTMLInputElement;
 
     if (pickerPopup) {
@@ -287,7 +331,7 @@ class App {
           const selectedEmoji = item.getAttribute('data-emoji') || '🚀';
           if (iconInput) iconInput.value = selectedEmoji;
           if (emojiTrigger) emojiTrigger.textContent = selectedEmoji;
-          pickerPopup.classList.remove('active');
+          closeOriginAwareMenu(emojiTrigger, pickerPopup, 'active');
         }
       });
     }
@@ -295,13 +339,18 @@ class App {
     // Toggle emoji keyboard popup
     emojiTrigger?.addEventListener('click', (e) => {
       e.stopPropagation();
-      pickerPopup?.classList.toggle('active');
+      if (!pickerPopup) return;
+      if (pickerPopup.classList.contains('active')) {
+        closeOriginAwareMenu(emojiTrigger, pickerPopup, 'active');
+      } else {
+        openOriginAwareMenu(emojiTrigger, pickerPopup, pickerPopup, e as MouseEvent, 'active');
+      }
     });
 
     // Click outside closes emoji keyboard
     window.addEventListener('click', (e) => {
       if (pickerPopup && !pickerPopup.contains(e.target as Node) && e.target !== emojiTrigger) {
-        pickerPopup.classList.remove('active');
+        closeOriginAwareMenu(emojiTrigger, pickerPopup, 'active');
       }
     });
 
@@ -324,33 +373,46 @@ class App {
       }
     });
 
-    // Form submission
+    // Form submission (Button to Progress + inline validation)
     form?.addEventListener('submit', (e) => {
       e.preventDefault();
+      if (submitBtn?.disabled) return;
       
       const nameInput = document.getElementById('project-name-input') as HTMLInputElement;
       const keyInput = document.getElementById('project-key-input') as HTMLInputElement;
-      const iconInput = document.getElementById('project-icon-input') as HTMLInputElement;
+      const iconInputEl = document.getElementById('project-icon-input') as HTMLInputElement;
       const descInput = document.getElementById('project-desc-input') as HTMLTextAreaElement;
 
       const name = nameInput.value.trim();
       const key = keyInput.value.trim().toUpperCase();
-      const icon = iconInput.value.trim();
+      const icon = iconInputEl.value.trim();
       const desc = descInput.value.trim();
 
       // Simple Validation
       const keyRegex = /^[A-Z]{2,6}$/;
       if (!name || !key || !keyRegex.test(key)) {
-        alert(t('project.error.fields'));
+        showProjectError(t('project.error.fields'));
         return;
       }
 
       // Create project
       const success = store.createProject(name, key, desc, icon);
       if (success) {
-        closeModal();
+        if (errorBanner) {
+          errorBanner.textContent = '';
+          errorBanner.hidden = true;
+        }
+        if (submitBtn && submitLabel) {
+          submitBtn.disabled = true;
+          submitBtn.classList.remove('is-loading', 'is-error');
+          submitBtn.classList.add('is-success');
+          submitLabel.innerHTML = `${Icons.check(14)}<span>${escapeHtml(t('btn.done'))}</span>`;
+        }
+        closeTimer = window.setTimeout(() => {
+          closeModal();
+        }, 320);
       } else {
-        alert(t('project.error.exists'));
+        showProjectError(t('project.error.exists'));
       }
     });
   }
@@ -382,12 +444,18 @@ class App {
       { id: 'lbl-proj-icon', key: 'project.icon' },
       { id: 'lbl-proj-desc', key: 'project.desc' },
       { id: 'btn-cancel-project-modal', key: 'project.btn.cancel' },
-      { id: 'btn-submit-project', key: 'project.btn.create' }
+      { id: 'lbl-submit-project', key: 'project.btn.create' }
     ];
 
     elements.forEach(item => {
       const el = document.getElementById(item.id);
       if (el) {
+        if (item.id === 'lbl-submit-project') {
+          const btn = document.getElementById('btn-submit-project');
+          if (btn?.classList.contains('is-success') || btn?.classList.contains('is-loading')) {
+            return;
+          }
+        }
         el.textContent = t(item.key);
       }
     });

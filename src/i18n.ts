@@ -202,7 +202,22 @@ const translations: Record<Language, Record<string, string>> = {
     'cmd.action.toggleTheme': 'Toggle Dark / Light Mode',
     'cmd.action.toggleLang': 'Switch Language (עברית / English)',
     'cmd.empty': 'No matching tasks or commands found.',
-    'cmd.hint': '↑↓ Navigate • Enter Select • Esc Close'
+    'cmd.hint': '↑↓ Navigate • Enter Select • Esc Close',
+
+    // Micro-interactions
+    'hold.hint': 'Hold to confirm',
+    'hold.hintDelete': 'Hold to delete',
+    'hold.hintRemove': 'Hold to remove',
+    'hold.holding': 'Keep holding...',
+    'search.clear': 'Clear search',
+    'btn.working': 'Working...',
+    'btn.done': 'Done',
+    'nav.exported': 'Exported',
+    'nav.imported': 'Imported',
+    'nav.importFailed': 'Invalid file',
+    'share.added': 'Added',
+    'auth.signingIn': 'Signing in...',
+    'auth.creating': 'Creating...'
   },
   he: {
     // Navigation & Layout
@@ -405,7 +420,22 @@ const translations: Record<Language, Record<string, string>> = {
     'cmd.action.toggleTheme': 'החלף מצב יום / לילה',
     'cmd.action.toggleLang': 'החלף שפה (עברית / English)',
     'cmd.empty': 'לא נמצאו משימות או פקודות תואמות.',
-    'cmd.hint': '↑↓ לניווט • Enter לבחירה • Esc לסגירה'
+    'cmd.hint': '↑↓ לניווט • Enter לבחירה • Esc לסגירה',
+
+    // Micro-interactions
+    'hold.hint': 'החזק לאישור',
+    'hold.hintDelete': 'החזק למחיקה',
+    'hold.hintRemove': 'החזק להסרה',
+    'hold.holding': 'המשך להחזיק...',
+    'search.clear': 'נקה חיפוש',
+    'btn.working': 'מבצע...',
+    'btn.done': 'בוצע',
+    'nav.exported': 'יוצא בהצלחה',
+    'nav.imported': 'יובא בהצלחה',
+    'nav.importFailed': 'קובץ שגוי',
+    'share.added': 'נוסף',
+    'auth.signingIn': 'מתחבר...',
+    'auth.creating': 'יוצר חשבון...'
   }
 };
 

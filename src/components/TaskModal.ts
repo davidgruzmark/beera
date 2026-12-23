@@ -3,11 +3,15 @@ import { t } from '../i18n';
 import { Task, TaskPriority, TaskStatus, TaskType, SubTask, Comment } from '../types';
 import { Icons } from './Icons';
 import { escapeHtml } from '../utils';
+import { bindHoldToConfirm } from '../interactions';
 
 export class TaskModal {
   private backdrop: HTMLElement | null = null;
   private activeTaskId: string | null = null;
   private unsubscribe: (() => void) | null = null;
+  private lastToggledSubtaskId: string | null = null;
+  private lastRenderedKey: string | null = null;
+  private disposers: (() => void)[] = [];
 
   private handleOpenEventBound = (e: Event) => {
     const customEvent = e as CustomEvent<{ taskId: string }>;
@@ -35,6 +39,11 @@ export class TaskModal {
     this.backdrop = null;
   }
 
+  private clearDisposers() {
+    this.disposers.forEach(dispose => dispose());
+    this.disposers = [];
+  }
+
   private bindGlobalEvents() {
     window.addEventListener('open-task-modal', this.handleOpenEventBound);
     window.addEventListener('keydown', this.handleKeydownBound);
@@ -48,6 +57,7 @@ export class TaskModal {
       this.unsubscribe = null;
     }
 
+    this.lastRenderedKey = null;
     // Subscribe to updates for this task specifically
     this.unsubscribe = store.subscribe(() => this.render());
     this.backdrop.classList.add('active');
@@ -56,17 +66,21 @@ export class TaskModal {
   private close() {
     if (!this.backdrop) return;
     
+    this.clearDisposers();
     this.backdrop.classList.remove('active');
     if (this.unsubscribe) {
       this.unsubscribe();
       this.unsubscribe = null;
     }
     this.activeTaskId = null;
+    this.lastToggledSubtaskId = null;
+    this.lastRenderedKey = null;
   }
 
   private render() {
     if (!this.backdrop || !this.activeTaskId) return;
 
+    const state = store.getState();
     const project = store.getActiveProject();
     const task = project?.tasks.find(t => t.id === this.activeTaskId);
 
@@ -76,17 +90,37 @@ export class TaskModal {
       return;
     }
 
-    const createdStr = new Date(task.createdAt).toLocaleString(store.getState().language === 'he' ? 'he-IL' : 'en-US');
-    const updatedStr = new Date(task.updatedAt).toLocaleString(store.getState().language === 'he' ? 'he-IL' : 'en-US');
+    const renderKey = [
+      task.id,
+      task.updatedAt,
+      task.subTasks.map(st => `${st.id}:${st.completed ? 1 : 0}:${st.title}`).join(','),
+      task.comments.length,
+      state.language,
+      state.theme,
+      project?.sprints.length ?? 0,
+      project?.members.length ?? 0
+    ].join('|');
+
+    if (renderKey === this.lastRenderedKey && this.backdrop.querySelector('.modal-card')) {
+      return;
+    }
+    this.lastRenderedKey = renderKey;
+
+    const createdStr = new Date(task.createdAt).toLocaleString(state.language === 'he' ? 'he-IL' : 'en-US');
+    const updatedStr = new Date(task.updatedAt).toLocaleString(state.language === 'he' ? 'he-IL' : 'en-US');
 
     // Generate checklist elements
+    const toggledSubtaskId = this.lastToggledSubtaskId;
+    this.lastToggledSubtaskId = null;
+
     let subtasksHtml = '';
     task.subTasks.forEach(st => {
+      const squashClass = toggledSubtaskId === st.id ? 'just-toggled' : '';
       subtasksHtml += `
         <div class="subtask-item ${st.completed ? 'completed' : ''}" data-subtask-id="${escapeHtml(st.id)}">
           <input 
             type="checkbox" 
-            class="subtask-checkbox" 
+            class="subtask-checkbox ${squashClass}" 
             ${st.completed ? 'checked' : ''} 
           />
           <input 
@@ -391,6 +425,7 @@ export class TaskModal {
 
   private bindFormEvents(task: Task) {
     if (!this.backdrop) return;
+    this.clearDisposers();
 
     // Close buttons
     const closeBtn = this.backdrop.querySelector('#modal-close');
@@ -508,13 +543,14 @@ export class TaskModal {
       store.updateTask(task.id, { loggedHours });
     });
 
-    // Subtasks Checkbox Toggle & Title editing
+    // Subtasks Checkbox Toggle (with Toggle Squash) & Title editing
     this.backdrop.querySelectorAll('.subtask-item').forEach(item => {
       const subtaskId = item.getAttribute('data-subtask-id');
       if (!subtaskId) return;
 
       const checkbox = item.querySelector('.subtask-checkbox') as HTMLInputElement;
       checkbox?.addEventListener('change', () => {
+        this.lastToggledSubtaskId = subtaskId;
         const subTasks = task.subTasks.map(st => 
           st.id === subtaskId ? { ...st, completed: checkbox.checked } : st
         );
@@ -589,13 +625,20 @@ export class TaskModal {
       }
     });
 
-    // Delete Task Button
-    const deleteBtn = this.backdrop.querySelector('#btn-delete-task');
-    deleteBtn?.addEventListener('click', () => {
-      if (confirm(t('task.modal.delete.confirm'))) {
-        store.deleteTask(task.id);
-        this.close();
-      }
-    });
+    // Delete Task Button (Hold to Confirm, no native confirm dialog)
+    const deleteBtn = this.backdrop.querySelector('#btn-delete-task') as HTMLElement | null;
+    if (deleteBtn) {
+      this.disposers.push(
+        bindHoldToConfirm(deleteBtn, {
+          duration: 900,
+          variant: 'fill',
+          hintText: t('hold.hintDelete'),
+          onConfirm: () => {
+            store.deleteTask(task.id);
+            this.close();
+          }
+        })
+      );
+    }
   }
 }

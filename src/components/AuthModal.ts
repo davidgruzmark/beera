@@ -10,7 +10,8 @@ export class AuthModal {
   private mode: 'signin' | 'signup' = 'signin';
   private errorMsg: string | null = null;
   private infoMsg: string | null = null;
-  private isSubmitting = false;
+  private submitState: 'idle' | 'loading' | 'success' | 'error' = 'idle';
+  private resetTimer: number | null = null;
   private rememberMe = localStorage.getItem('beera_remember_me') !== 'false';
   private savedEmail = localStorage.getItem('beera_saved_email') || '';
 
@@ -19,6 +20,8 @@ export class AuthModal {
     this.unsubscribe = store.subscribe((state) => {
       if (!isSupabaseConfigured || state.syncStatus !== 'unauthenticated') {
         this.backdrop?.classList.remove('active');
+        this.submitState = 'idle';
+        this.clearResetTimer();
       } else {
         this.backdrop?.classList.add('active');
         this.render();
@@ -27,6 +30,7 @@ export class AuthModal {
   }
 
   public unmount() {
+    this.clearResetTimer();
     if (this.unsubscribe) {
       this.unsubscribe();
       this.unsubscribe = null;
@@ -38,10 +42,33 @@ export class AuthModal {
     }
   }
 
+  private clearResetTimer() {
+    if (this.resetTimer !== null) {
+      window.clearTimeout(this.resetTimer);
+      this.resetTimer = null;
+    }
+  }
+
   private render() {
     if (!this.backdrop) return;
 
     const isSignin = this.mode === 'signin';
+
+    const btnStateClass =
+      this.submitState === 'loading'
+        ? 'is-loading'
+        : this.submitState === 'success'
+        ? 'is-success'
+        : this.submitState === 'error'
+        ? 'is-error'
+        : '';
+
+    const btnContent =
+      this.submitState === 'loading'
+        ? `<span class="btn-spinner" aria-hidden="true"></span><span>${isSignin ? t('auth.signingIn') : t('auth.creating')}</span>`
+        : this.submitState === 'success'
+        ? `${Icons.check(15)}<span>${t('btn.done')}</span>`
+        : `<span>${isSignin ? t('auth.btn.signin') : t('auth.btn.signup')}</span>`;
 
     this.backdrop.innerHTML = `
       <div class="modal-card modal-card-small" style="max-width: 420px;">
@@ -94,25 +121,29 @@ export class AuthModal {
             </div>
 
             <div class="form-row" style="display: flex; align-items: center; justify-content: space-between; margin: -2px 0 2px 0;">
-              <label style="display: inline-flex; align-items: center; gap: 8px; font-size: 0.85rem; color: var(--text-secondary); cursor: pointer; user-select: none;">
+              <label class="beera-switch" for="auth-remember-me">
                 <input
                   type="checkbox"
                   id="auth-remember-me"
+                  class="beera-switch-input"
                   ${this.rememberMe ? 'checked' : ''}
-                  style="accent-color: var(--primary); width: 16px; height: 16px; cursor: pointer; border-radius: 4px;"
                 />
-                <span>${t('auth.rememberMe')}</span>
+                <span class="beera-switch-track" aria-hidden="true">
+                  <span class="beera-switch-thumb"></span>
+                </span>
+                <span class="beera-switch-label">${t('auth.rememberMe')}</span>
               </label>
             </div>
 
             <button
               type="submit"
-              class="btn btn-primary"
+              class="btn btn-primary btn-progress ${btnStateClass}"
               id="btn-auth-submit"
               style="width: 100%; justify-content: center; padding: 12px; margin-top: 4px;"
-              ${this.isSubmitting ? 'disabled' : ''}
+              ${this.submitState === 'loading' ? 'disabled' : ''}
             >
-              ${this.isSubmitting ? '...' : (isSignin ? t('auth.btn.signin') : t('auth.btn.signup'))}
+              <span class="btn-progress-bar" aria-hidden="true"></span>
+              <span class="btn-progress-content">${btnContent}</span>
             </button>
           </form>
 
@@ -138,9 +169,23 @@ export class AuthModal {
 
     const form = this.backdrop.querySelector('#form-auth') as HTMLFormElement | null;
     const switchBtn = this.backdrop.querySelector('#btn-auth-switch-mode') as HTMLButtonElement | null;
+    const rememberInput = this.backdrop.querySelector('#auth-remember-me') as HTMLInputElement | null;
+
+    rememberInput?.addEventListener('change', () => {
+      this.rememberMe = rememberInput.checked;
+      localStorage.setItem('beera_remember_me', this.rememberMe ? 'true' : 'false');
+      const track = this.backdrop?.querySelector('.beera-switch-track');
+      if (track) {
+        track.classList.remove('squash-animate');
+        void (track as HTMLElement).offsetWidth;
+        track.classList.add('squash-animate');
+      }
+    });
 
     switchBtn?.addEventListener('click', () => {
+      this.clearResetTimer();
       this.mode = this.mode === 'signin' ? 'signup' : 'signin';
+      this.submitState = 'idle';
       this.errorMsg = null;
       this.infoMsg = null;
       this.render();
@@ -148,7 +193,7 @@ export class AuthModal {
 
     form?.addEventListener('submit', async (e) => {
       e.preventDefault();
-      if (this.isSubmitting) return;
+      if (this.submitState === 'loading') return;
 
       const emailInput = this.backdrop?.querySelector('#auth-email-input') as HTMLInputElement | null;
       const passwordInput = this.backdrop?.querySelector('#auth-password-input') as HTMLInputElement | null;
@@ -157,8 +202,8 @@ export class AuthModal {
 
       if (!email || !password) return;
 
-      const rememberInput = this.backdrop?.querySelector('#auth-remember-me') as HTMLInputElement | null;
-      const remember = rememberInput ? rememberInput.checked : true;
+      const rememberEl = this.backdrop?.querySelector('#auth-remember-me') as HTMLInputElement | null;
+      const remember = rememberEl ? rememberEl.checked : true;
       this.rememberMe = remember;
       localStorage.setItem('beera_remember_me', remember ? 'true' : 'false');
       if (remember) {
@@ -169,27 +214,50 @@ export class AuthModal {
         this.savedEmail = '';
       }
 
-      this.isSubmitting = true;
+      this.clearResetTimer();
+      this.submitState = 'loading';
       this.errorMsg = null;
       this.infoMsg = null;
       this.render();
 
       if (this.mode === 'signin') {
         const { error } = await store.signIn(email, password);
-        this.isSubmitting = false;
         if (error) {
+          this.submitState = 'error';
           this.errorMsg = error;
+          this.render();
+          this.resetTimer = window.setTimeout(() => {
+            this.submitState = 'idle';
+            this.resetTimer = null;
+            this.render();
+          }, 650);
+        } else {
+          this.submitState = 'success';
           this.render();
         }
       } else {
         const { error, needsConfirmation } = await store.signUp(email, password);
-        this.isSubmitting = false;
         if (error) {
+          this.submitState = 'error';
           this.errorMsg = error;
           this.render();
+          this.resetTimer = window.setTimeout(() => {
+            this.submitState = 'idle';
+            this.resetTimer = null;
+            this.render();
+          }, 650);
         } else if (needsConfirmation) {
+          this.submitState = 'success';
           this.infoMsg = t('auth.signup.checkEmail');
           this.mode = 'signin';
+          this.render();
+          this.resetTimer = window.setTimeout(() => {
+            this.submitState = 'idle';
+            this.resetTimer = null;
+            this.render();
+          }, 1500);
+        } else {
+          this.submitState = 'success';
           this.render();
         }
       }

@@ -3,10 +3,14 @@ import { t } from '../i18n';
 import { Task, TaskStatus } from '../types';
 import { Icons } from './Icons';
 import { escapeHtml } from '../utils';
+import { renderDashboardSkeleton } from '../interactions';
 
 export class Dashboard {
   private container: HTMLElement | null = null;
   private unsubscribe: (() => void) | null = null;
+  private wasSkeleton = false;
+  private hasMountedOnce = false;
+  private lastProjectId: string | null = null;
 
   constructor() {}
 
@@ -26,11 +30,26 @@ export class Dashboard {
   private render() {
     if (!this.container) return;
 
+    const state = store.getState();
     const project = store.getActiveProject();
+
+    if (state.isHydrating && !project) {
+      this.container.className = 'main-content';
+      this.container.innerHTML = renderDashboardSkeleton();
+      this.wasSkeleton = true;
+      return;
+    }
+
     if (!project) {
+      this.wasSkeleton = false;
       this.renderEmptyState();
       return;
     }
+
+    const shouldHandoff = this.wasSkeleton || !this.hasMountedOnce || this.lastProjectId !== project.id;
+    this.wasSkeleton = false;
+    this.hasMountedOnce = true;
+    this.lastProjectId = project.id;
 
     this.container.className = 'main-content';
 
@@ -46,7 +65,7 @@ export class Dashboard {
             <span class="project-key-title">${escapeHtml(project.key)}</span>
           </div>
         </div>
-        <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; height: 60vh; text-align: center;">
+        <div class="${shouldHandoff ? 'handoff-enter' : ''}" style="display: flex; flex-direction: column; align-items: center; justify-content: center; height: 60vh; text-align: center;">
           <span style="font-size: 4rem; margin-bottom: 16px;">📊</span>
           <h3>${t('dash.statusDist')}</h3>
           <p style="color: var(--text-secondary); max-width: 400px; margin-top: 8px;">${t('dash.noTasks')}</p>
@@ -127,7 +146,7 @@ export class Dashboard {
         </div>
       </div>
 
-      <div class="dashboard-viewport">
+      <div class="dashboard-viewport ${shouldHandoff ? 'handoff-enter' : ''}">
         
         <!-- Key Metrics Cards -->
         <div class="stats-grid">

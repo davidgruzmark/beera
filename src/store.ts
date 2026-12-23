@@ -235,6 +235,7 @@ class AppStore {
               boardScope: parsed.filters?.boardScope === 'active_sprint' ? 'active_sprint' : 'all'
             },
             syncStatus: 'syncing',
+            isHydrating: normalizedProjects.length > 0 ? false : isSupabaseConfigured,
             userEmail: parsed.userEmail || null,
             currentUserProfile: parsed.currentUserProfile || null
           };
@@ -258,6 +259,7 @@ class AppStore {
         boardScope: 'all'
       },
       syncStatus: 'syncing',
+      isHydrating: isSupabaseConfigured,
       userEmail: null,
       currentUserProfile: null
     };
@@ -329,6 +331,7 @@ class AppStore {
    */
   private async initAuthAndSync() {
     if (!isSupabaseConfigured) {
+      this.state.isHydrating = false;
       this.setSyncStatus('offline');
       return;
     }
@@ -347,6 +350,7 @@ class AppStore {
       this.currentUserId = null;
       this.state.userEmail = null;
       this.state.currentUserProfile = null;
+      this.state.isHydrating = false;
       this.setSyncStatus('unauthenticated');
     }
 
@@ -357,6 +361,11 @@ class AppStore {
       if (nextUserId && nextUserId !== this.currentUserId) {
         this.currentUserId = nextUserId;
         this.state.userEmail = nextEmail;
+        if (this.state.projects.length === 0) {
+          this.state.isHydrating = true;
+          this.state.syncStatus = 'syncing';
+          this.notify();
+        }
         void (async () => {
           await this.ensureCurrentUserProfile(nextUserId, nextEmail || '');
           await this.fetchFromCloud();
@@ -368,6 +377,7 @@ class AppStore {
         this.state.currentUserProfile = null;
         this.state.projects = [];
         this.state.activeProjectId = null;
+        this.state.isHydrating = false;
         if (this.realtimeChannel) {
           void supabase.removeChannel(this.realtimeChannel);
           this.realtimeChannel = null;
@@ -444,6 +454,7 @@ class AppStore {
 
   public async fetchFromCloud() {
     if (!this.currentUserId) {
+      this.state.isHydrating = false;
       this.setSyncStatus('unauthenticated');
       return;
     }
@@ -501,6 +512,7 @@ class AppStore {
       if (typedProjects.length === 0) {
         this.state.projects = [];
         this.state.activeProjectId = null;
+        this.state.isHydrating = false;
         this.state.syncStatus = 'synced';
         this.saveLocalCache();
         this.notify();
@@ -584,11 +596,13 @@ class AppStore {
         this.state.activeProjectId = cloudProjects.length > 0 ? cloudProjects[0].id : null;
       }
 
+      this.state.isHydrating = false;
       this.state.syncStatus = 'synced';
       this.saveLocalCache();
       this.notify();
     } catch (err) {
       console.error('Supabase fetch error (using local cache):', err);
+      this.state.isHydrating = false;
       this.setSyncStatus('offline');
     }
   }

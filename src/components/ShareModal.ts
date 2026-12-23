@@ -2,13 +2,16 @@ import { store } from '../store';
 import { t } from '../i18n';
 import { Icons } from './Icons';
 import { escapeHtml } from '../utils';
+import { bindHoldToConfirm } from '../interactions';
 
 export class ShareModal {
   private backdrop: HTMLElement | null = null;
   private unsubscribe: (() => void) | null = null;
   private errorMsg: string | null = null;
   private successMsg: string | null = null;
-  private isSubmitting = false;
+  private submitState: 'idle' | 'loading' | 'success' | 'error' = 'idle';
+  private disposers: (() => void)[] = [];
+  private resetTimer: number | null = null;
 
   public mount(backdropElement: HTMLElement) {
     this.backdrop = backdropElement;
@@ -23,9 +26,23 @@ export class ShareModal {
     this.backdrop = null;
   }
 
+  private clearDisposers() {
+    this.disposers.forEach(dispose => dispose());
+    this.disposers = [];
+  }
+
+  private clearResetTimer() {
+    if (this.resetTimer !== null) {
+      window.clearTimeout(this.resetTimer);
+      this.resetTimer = null;
+    }
+  }
+
   private handleOpen = () => {
     this.errorMsg = null;
     this.successMsg = null;
+    this.submitState = 'idle';
+    this.clearResetTimer();
     this.open();
   };
 
@@ -46,6 +63,8 @@ export class ShareModal {
 
   private close() {
     if (!this.backdrop) return;
+    this.clearDisposers();
+    this.clearResetTimer();
     this.backdrop.classList.remove('active');
     if (this.unsubscribe) {
       this.unsubscribe();
@@ -83,7 +102,7 @@ export class ShareModal {
               <span class="share-role-badge">${escapeHtml(roleLabel)}</span>
               ${
                 member.role !== 'owner'
-                  ? `<button type="button" class="btn btn-secondary btn-remove-member" data-user-id="${escapeHtml(member.userId)}" style="padding: 4px 10px; font-size: 0.78rem;">${t('share.remove')}</button>`
+                  ? `<button type="button" class="btn btn-secondary btn-remove-member" data-user-id="${escapeHtml(member.userId)}" title="${escapeHtml(t('hold.hintRemove'))}" style="padding: 4px 10px; font-size: 0.78rem;">${t('share.remove')}</button>`
                   : ''
               }
             </div>
@@ -91,6 +110,22 @@ export class ShareModal {
         `;
       })
       .join('');
+
+    const btnStateClass =
+      this.submitState === 'loading'
+        ? 'is-loading'
+        : this.submitState === 'success'
+        ? 'is-success'
+        : this.submitState === 'error'
+        ? 'is-error'
+        : '';
+
+    const btnContent =
+      this.submitState === 'loading'
+        ? `<span class="btn-spinner" aria-hidden="true"></span><span>${t('btn.working')}</span>`
+        : this.submitState === 'success'
+        ? `${Icons.check(14)}<span>${t('share.added')}</span>`
+        : `<span>${t('share.invite.btn')}</span>`;
 
     this.backdrop.innerHTML = `
       <div class="modal-card modal-card-small" style="max-width: 500px;">
@@ -132,8 +167,9 @@ export class ShareModal {
                 required
                 style="flex: 1;"
               />
-              <button type="submit" class="btn btn-primary" ${this.isSubmitting ? 'disabled' : ''}>
-                ${this.isSubmitting ? '...' : t('share.invite.btn')}
+              <button type="submit" class="btn btn-primary btn-progress ${btnStateClass}" id="btn-invite-submit" ${this.submitState === 'loading' ? 'disabled' : ''}>
+                <span class="btn-progress-bar" aria-hidden="true"></span>
+                <span class="btn-progress-content">${btnContent}</span>
               </button>
             </div>
           </form>
@@ -153,6 +189,7 @@ export class ShareModal {
 
   private bindEvents() {
     if (!this.backdrop) return;
+    this.clearDisposers();
 
     const closeBtn = this.backdrop.querySelector('#btn-close-share-modal');
     closeBtn?.addEventListener('click', () => this.close());
@@ -166,35 +203,52 @@ export class ShareModal {
     const form = this.backdrop.querySelector('#form-invite-member') as HTMLFormElement | null;
     form?.addEventListener('submit', async (e) => {
       e.preventDefault();
-      if (this.isSubmitting) return;
+      if (this.submitState === 'loading') return;
 
       const emailInput = this.backdrop?.querySelector('#invite-email-input') as HTMLInputElement | null;
       const email = emailInput?.value.trim() || '';
       if (!email) return;
 
-      this.isSubmitting = true;
+      this.clearResetTimer();
+      this.submitState = 'loading';
       this.errorMsg = null;
       this.successMsg = null;
       this.render();
 
       const { error } = await store.inviteMemberByEmail(email);
-      this.isSubmitting = false;
 
       if (error) {
+        this.submitState = 'error';
         this.errorMsg = error;
+        this.render();
+        this.resetTimer = window.setTimeout(() => {
+          this.submitState = 'idle';
+          this.resetTimer = null;
+          this.render();
+        }, 650);
       } else {
+        this.submitState = 'success';
         this.successMsg = t('share.success');
+        this.render();
+        this.resetTimer = window.setTimeout(() => {
+          this.submitState = 'idle';
+          this.resetTimer = null;
+          this.render();
+        }, 1500);
       }
-      this.render();
     });
 
     this.backdrop.querySelectorAll('.btn-remove-member').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const userId = btn.getAttribute('data-user-id');
-        if (userId) {
-          store.removeMember(userId);
-        }
-      });
+      const userId = btn.getAttribute('data-user-id');
+      if (!userId) return;
+      this.disposers.push(
+        bindHoldToConfirm(btn as HTMLElement, {
+          duration: 850,
+          variant: 'fill',
+          hintText: t('hold.hintRemove'),
+          onConfirm: () => store.removeMember(userId)
+        })
+      );
     });
   }
 }

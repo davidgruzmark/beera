@@ -2,10 +2,22 @@ import { store } from '../store';
 import { t } from '../i18n';
 import { Icons } from './Icons';
 import { escapeHtml } from '../utils';
+import {
+  bindHoldToConfirm,
+  observePillGliderResize,
+  positionPillGlider,
+  renderSidebarProjectsSkeleton
+} from '../interactions';
 
 export class Sidebar {
   private container: HTMLElement | null = null;
   private unsubscribe: (() => void) | null = null;
+  private lastToggledControl: 'theme' | 'lang' | null = null;
+  private exportBtnState: 'idle' | 'loading' | 'success' = 'idle';
+  private importBtnState: 'idle' | 'loading' | 'success' | 'error' = 'idle';
+  private wasHydrating = false;
+  private disposers: (() => void)[] = [];
+  private timers: number[] = [];
 
   constructor() {}
 
@@ -22,10 +34,27 @@ export class Sidebar {
   }
 
   public unmount() {
+    this.clearDisposers();
+    this.timers.forEach(id => window.clearTimeout(id));
+    this.timers = [];
     if (this.unsubscribe) {
       this.unsubscribe();
       this.unsubscribe = null;
     }
+    this.container = null;
+  }
+
+  private clearDisposers() {
+    this.disposers.forEach(dispose => dispose());
+    this.disposers = [];
+  }
+
+  private schedule(fn: () => void, ms: number) {
+    const id = window.setTimeout(() => {
+      this.timers = this.timers.filter(tId => tId !== id);
+      fn();
+    }, ms);
+    this.timers.push(id);
   }
 
   private render() {
@@ -35,45 +64,89 @@ export class Sidebar {
     const activeProjectId = state.activeProjectId;
 
     this.container.classList.add('sidebar');
+
+    const isLoadingProjects = Boolean(state.isHydrating && state.projects.length === 0);
+    const shouldHandoffProjects = !isLoadingProjects && this.wasHydrating;
+    this.wasHydrating = isLoadingProjects;
     
     let projectsHtml = '';
-    state.projects.forEach(project => {
-      const isActive = project.id === activeProjectId;
-      projectsHtml += `
-        <div class="project-item ${isActive ? 'active' : ''}" data-project-id="${escapeHtml(project.id)}">
-          <div class="project-item-meta">
-            <span class="project-icon" style="display: flex; color: var(--primary);">${Icons.project(16)}</span>
-            <span class="project-name" title="${escapeHtml(project.name)}">${escapeHtml(project.name)}</span>
-            <span class="project-key-badge">${escapeHtml(project.key)}</span>
+    if (isLoadingProjects) {
+      projectsHtml = renderSidebarProjectsSkeleton();
+    } else {
+      state.projects.forEach(project => {
+        const isActive = project.id === activeProjectId;
+        projectsHtml += `
+          <div class="project-item ${isActive ? 'active' : ''}" data-project-id="${escapeHtml(project.id)}">
+            <div class="project-item-meta">
+              <span class="project-icon" style="display: flex; color: var(--primary);">${Icons.project(16)}</span>
+              <span class="project-name" title="${escapeHtml(project.name)}">${escapeHtml(project.name)}</span>
+              <span class="project-key-badge">${escapeHtml(project.key)}</span>
+            </div>
+            ${state.projects.length > 1 ? `
+              <button type="button" class="project-delete-btn" data-project-id="${escapeHtml(project.id)}" title="${escapeHtml(t('hold.hintDelete'))}" aria-label="${escapeHtml(t('project.delete'))}">
+                ✕
+              </button>
+            ` : ''}
           </div>
-          ${state.projects.length > 1 ? `
-            <button class="project-delete-btn" data-project-id="${escapeHtml(project.id)}" title="${t('project.delete')}">
-              ✕
-            </button>
-          ` : ''}
-        </div>
-      `;
-    });
+        `;
+      });
+    }
 
     const activeView = state.currentView;
+    const langSquashClass = this.lastToggledControl === 'lang' ? 'toggle-squash-pop' : '';
+    const themeSquashClass = this.lastToggledControl === 'theme' ? 'toggle-squash-pop' : '';
+    this.lastToggledControl = null;
+
+    const exportStateClass =
+      this.exportBtnState === 'loading'
+        ? 'is-loading'
+        : this.exportBtnState === 'success'
+        ? 'is-success'
+        : '';
+    const exportInner =
+      this.exportBtnState === 'loading'
+        ? `<span class="btn-spinner" aria-hidden="true"></span><span>${t('btn.working')}</span>`
+        : this.exportBtnState === 'success'
+        ? `${Icons.check(13)}<span>${t('nav.exported')}</span>`
+        : `${Icons.export(12)}<span>${t('nav.export')}</span>`;
+
+    const importStateClass =
+      this.importBtnState === 'loading'
+        ? 'is-loading'
+        : this.importBtnState === 'success'
+        ? 'is-success'
+        : this.importBtnState === 'error'
+        ? 'is-error'
+        : '';
+    const importInner =
+      this.importBtnState === 'loading'
+        ? `<span class="btn-spinner" aria-hidden="true"></span><span>${t('btn.working')}</span>`
+        : this.importBtnState === 'success'
+        ? `${Icons.check(13)}<span>${t('nav.imported')}</span>`
+        : this.importBtnState === 'error'
+        ? `<span>${t('nav.importFailed')}</span>`
+        : `${Icons.import(12)}<span>${t('nav.import')}</span>`;
 
     this.container.innerHTML = `
       <div class="sidebar-nav" style="margin-top: 0;">
-        <div class="nav-item ${activeView === 'board' ? 'active' : ''}" data-view="board">
-          <span style="display: flex; color: currentColor;">${Icons.board(18)}</span>
-          <span>${t('nav.board')}</span>
-        </div>
-        <div class="nav-item ${activeView === 'table' ? 'active' : ''}" data-view="table">
-          <span style="display: flex; color: currentColor;">${Icons.table(18)}</span>
-          <span>${t('nav.table')}</span>
-        </div>
-        <div class="nav-item ${activeView === 'backlog' ? 'active' : ''}" data-view="backlog">
-          <span style="display: flex; color: currentColor;">${Icons.layers(18)}</span>
-          <span>${t('nav.backlog')}</span>
-        </div>
-        <div class="nav-item ${activeView === 'dashboard' ? 'active' : ''}" data-view="dashboard">
-          <span style="display: flex; color: currentColor;">${Icons.dashboard(18)}</span>
-          <span>${t('nav.dashboard')}</span>
+        <div class="sidebar-nav-group" id="sidebar-nav-group">
+          <div class="nav-pill-glider" id="sidebar-nav-glider" aria-hidden="true"></div>
+          <div class="nav-item ${activeView === 'board' ? 'active' : ''}" data-view="board">
+            <span style="display: flex; color: currentColor;">${Icons.board(18)}</span>
+            <span>${t('nav.board')}</span>
+          </div>
+          <div class="nav-item ${activeView === 'table' ? 'active' : ''}" data-view="table">
+            <span style="display: flex; color: currentColor;">${Icons.table(18)}</span>
+            <span>${t('nav.table')}</span>
+          </div>
+          <div class="nav-item ${activeView === 'backlog' ? 'active' : ''}" data-view="backlog">
+            <span style="display: flex; color: currentColor;">${Icons.layers(18)}</span>
+            <span>${t('nav.backlog')}</span>
+          </div>
+          <div class="nav-item ${activeView === 'dashboard' ? 'active' : ''}" data-view="dashboard">
+            <span style="display: flex; color: currentColor;">${Icons.dashboard(18)}</span>
+            <span>${t('nav.dashboard')}</span>
+          </div>
         </div>
         
         <div class="projects-section-title-wrap" style="display: flex; justify-content: space-between; align-items: center;">
@@ -83,30 +156,30 @@ export class Sidebar {
           </button>
         </div>
         
-        <div class="project-list">
+        <div class="project-list ${shouldHandoffProjects ? 'handoff-enter' : ''}">
           ${projectsHtml || `<div style="padding: 12px; color: var(--text-muted); font-size: 0.9rem;">${t('project.empty.desc')}</div>`}
         </div>
       </div>
       
       <div class="sidebar-footer">
         <div class="toggle-controls">
-          <button class="toggle-btn" id="btn-toggle-lang" title="${t('nav.lang.' + (state.language === 'en' ? 'he' : 'en'))}" style="display: inline-flex; align-items: center; justify-content: center; gap: 6px;">
-            ${Icons.globe(14)}
+          <button type="button" class="toggle-btn ${langSquashClass}" id="btn-toggle-lang" title="${t('nav.lang.' + (state.language === 'en' ? 'he' : 'en'))}" style="display: inline-flex; align-items: center; justify-content: center; gap: 6px;">
+            <span class="toggle-icon" style="display: flex;">${Icons.globe(14)}</span>
             <span>${state.language === 'en' ? 'עברית' : 'English'}</span>
           </button>
-          <button class="toggle-btn" id="btn-toggle-theme" title="${t('nav.theme.' + (state.theme === 'dark' ? 'light' : 'dark'))}" style="display: inline-flex; align-items: center; justify-content: center; gap: 6px;">
-            ${state.theme === 'dark' ? Icons.sun(14) : Icons.moon(14)}
+          <button type="button" class="toggle-btn ${themeSquashClass}" id="btn-toggle-theme" title="${t('nav.theme.' + (state.theme === 'dark' ? 'light' : 'dark'))}" style="display: inline-flex; align-items: center; justify-content: center; gap: 6px;">
+            <span class="toggle-icon" style="display: flex;">${state.theme === 'dark' ? Icons.sun(14) : Icons.moon(14)}</span>
             <span>${state.theme === 'dark' ? t('nav.theme.light') : t('nav.theme.dark')}</span>
           </button>
         </div>
         <div style="display: flex; gap: 8px;">
-          <button class="btn btn-secondary" id="btn-export-data" style="flex: 1; padding: 8px; font-size: 0.8rem; display: inline-flex; align-items: center; justify-content: center; gap: 6px;">
-            ${Icons.export(12)}
-            <span>${t('nav.export')}</span>
+          <button type="button" class="btn btn-secondary btn-progress ${exportStateClass}" id="btn-export-data" style="flex: 1; padding: 8px; font-size: 0.8rem;">
+            <span class="btn-progress-bar" aria-hidden="true"></span>
+            <span class="btn-progress-content">${exportInner}</span>
           </button>
-          <button class="btn btn-secondary" id="btn-import-data" style="flex: 1; padding: 8px; font-size: 0.8rem; display: inline-flex; align-items: center; justify-content: center; gap: 6px;">
-            ${Icons.import(12)}
-            <span>${t('nav.import')}</span>
+          <button type="button" class="btn btn-secondary btn-progress ${importStateClass}" id="btn-import-data" style="flex: 1; padding: 8px; font-size: 0.8rem;">
+            <span class="btn-progress-bar" aria-hidden="true"></span>
+            <span class="btn-progress-content">${importInner}</span>
           </button>
         </div>
         <input type="file" id="import-file-input" style="display: none;" accept=".json" />
@@ -119,6 +192,18 @@ export class Sidebar {
 
   private bindEvents() {
     if (!this.container) return;
+    this.clearDisposers();
+
+    // Tap Pill Glide on Sidebar Nav
+    const navGroup = this.container.querySelector('#sidebar-nav-group') as HTMLElement | null;
+    const navGlider = this.container.querySelector('#sidebar-nav-glider') as HTMLElement | null;
+    if (navGroup && navGlider) {
+      const getActiveNav = () => navGroup.querySelector('.nav-item.active') as HTMLElement | null;
+      positionPillGlider(navGroup, navGlider, getActiveNav(), 'sidebar-nav-glider', 'y');
+      this.disposers.push(
+        observePillGliderResize(navGroup, navGlider, getActiveNav, 'sidebar-nav-glider', 'y')
+      );
+    }
 
     // View switcher (board vs table vs backlog vs dashboard)
     this.container.querySelectorAll('.nav-item').forEach(item => {
@@ -129,12 +214,11 @@ export class Sidebar {
       });
     });
 
-    // Project switching
+    // Project switching (ignore clicks/holds originating from the delete button or its SVG ring)
     this.container.querySelectorAll('.project-item').forEach(item => {
       item.addEventListener('click', (e) => {
         const target = e.target as HTMLElement;
-        // Don't switch project if delete button was clicked
-        if (target.classList.contains('project-delete-btn')) return;
+        if (target.closest('.project-delete-btn')) return;
 
         const projectId = item.getAttribute('data-project-id');
         if (projectId) {
@@ -144,28 +228,26 @@ export class Sidebar {
       });
     });
 
-    // Delete project
+    // Delete project (Hold to Confirm ring, no native confirm dialog)
     this.container.querySelectorAll('.project-delete-btn').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const projectId = btn.getAttribute('data-project-id');
-        if (projectId) {
-          const project = store.getState().projects.find(p => p.id === projectId);
-          const name = project ? project.name : '';
-          const confirmMsg = store.getState().language === 'he' 
-            ? `האם למחוק את הפרויקט "${name}" ואת כל משימותיו?`
-            : `Are you sure you want to delete project "${name}" and all its tasks?`;
-          if (confirm(confirmMsg)) {
-            store.deleteProject(projectId);
-          }
-        }
-      });
+      const projectId = btn.getAttribute('data-project-id');
+      if (!projectId) return;
+      this.disposers.push(
+        bindHoldToConfirm(btn as HTMLElement, {
+          duration: 1100,
+          variant: 'ring',
+          hintText: t('hold.hintDelete'),
+          stopPropagation: true,
+          onConfirm: () => store.deleteProject(projectId)
+        })
+      );
     });
 
     // Toggle Language
     const langBtn = this.container.querySelector('#btn-toggle-lang');
     if (langBtn) {
       langBtn.addEventListener('click', () => {
+        this.lastToggledControl = 'lang';
         window.dispatchEvent(new CustomEvent('close-mobile-sidebar'));
         store.toggleLanguage();
       });
@@ -175,6 +257,7 @@ export class Sidebar {
     const themeBtn = this.container.querySelector('#btn-toggle-theme');
     if (themeBtn) {
       themeBtn.addEventListener('click', () => {
+        this.lastToggledControl = 'theme';
         store.toggleTheme();
       });
     }
@@ -188,10 +271,11 @@ export class Sidebar {
       });
     }
 
-    // Export Data
+    // Export Data (Button to Progress)
     const exportBtn = this.container.querySelector('#btn-export-data');
     if (exportBtn) {
       exportBtn.addEventListener('click', () => {
+        if (this.exportBtnState !== 'idle') return;
         const dataStr = store.exportData();
         const blob = new Blob([dataStr], { type: 'application/json' });
         const url = URL.createObjectURL(blob);
@@ -202,14 +286,26 @@ export class Sidebar {
         a.click();
         document.body.removeChild(a);
         URL.revokeObjectURL(url);
+
+        this.exportBtnState = 'loading';
+        this.render();
+        this.schedule(() => {
+          this.exportBtnState = 'success';
+          this.render();
+          this.schedule(() => {
+            this.exportBtnState = 'idle';
+            this.render();
+          }, 1500);
+        }, 280);
       });
     }
 
-    // Import Data
+    // Import Data (Button to Progress, no alert popups)
     const importBtn = this.container.querySelector('#btn-import-data');
     const importInput = this.container.querySelector('#import-file-input') as HTMLInputElement;
     if (importBtn && importInput) {
       importBtn.addEventListener('click', () => {
+        if (this.importBtnState === 'loading') return;
         importInput.click();
       });
 
@@ -217,17 +313,30 @@ export class Sidebar {
         const file = importInput.files?.[0];
         if (!file) return;
 
+        this.importBtnState = 'loading';
+        this.render();
+
         const reader = new FileReader();
         reader.onload = (e) => {
           const content = e.target?.result as string;
           const success = store.importData(content);
-          if (success) {
-            alert(t('nav.importSuccess'));
-          } else {
-            alert(t('nav.importError'));
-          }
+          this.importBtnState = success ? 'success' : 'error';
+          this.render();
+          this.schedule(() => {
+            this.importBtnState = 'idle';
+            this.render();
+          }, 1800);
+        };
+        reader.onerror = () => {
+          this.importBtnState = 'error';
+          this.render();
+          this.schedule(() => {
+            this.importBtnState = 'idle';
+            this.render();
+          }, 1800);
         };
         reader.readAsText(file);
+        importInput.value = '';
       });
     }
 

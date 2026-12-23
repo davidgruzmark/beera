@@ -3,12 +3,22 @@ import { t } from '../i18n';
 import { Project, Sprint, Task, TaskStatus, TaskType } from '../types';
 import { Icons } from './Icons';
 import { escapeHtml } from '../utils';
+import {
+  VelocityDragController,
+  bindHoldToConfirm,
+  renderBacklogSkeleton
+} from '../interactions';
 
 export class Backlog {
   private container: HTMLElement | null = null;
   private unsubscribe: (() => void) | null = null;
   private showCreateSprint = false;
   private dragTaskId: string | null = null;
+  private disposers: (() => void)[] = [];
+  private dragController = new VelocityDragController();
+  private wasSkeleton = false;
+  private hasMountedOnce = false;
+  private lastProjectId: string | null = null;
 
   public mount(container: HTMLElement) {
     this.container = container;
@@ -16,11 +26,18 @@ export class Backlog {
   }
 
   public unmount() {
+    this.clearDisposers();
+    this.dragController.stop();
     if (this.unsubscribe) {
       this.unsubscribe();
       this.unsubscribe = null;
     }
     this.container = null;
+  }
+
+  private clearDisposers() {
+    this.disposers.forEach(dispose => dispose());
+    this.disposers = [];
   }
 
   private getTypeIcon(type: TaskType): string {
@@ -174,11 +191,28 @@ export class Backlog {
   private render() {
     if (!this.container) return;
 
+    const state = store.getState();
     const project = store.getActiveProject();
+
+    if (state.isHydrating && !project) {
+      this.clearDisposers();
+      this.container.className = 'main-content';
+      this.container.innerHTML = renderBacklogSkeleton();
+      this.wasSkeleton = true;
+      return;
+    }
+
     if (!project) {
+      this.clearDisposers();
+      this.wasSkeleton = false;
       this.renderEmptyState();
       return;
     }
+
+    const shouldHandoff = this.wasSkeleton || !this.hasMountedOnce || this.lastProjectId !== project.id;
+    this.wasSkeleton = false;
+    this.hasMountedOnce = true;
+    this.lastProjectId = project.id;
 
     this.container.className = 'main-content';
 
@@ -270,7 +304,7 @@ export class Backlog {
         </div>
       </div>
 
-      <div class="backlog-viewport">
+      <div class="backlog-viewport ${shouldHandoff ? 'handoff-enter' : ''}">
         ${createSprintFormHtml}
 
         ${sprintsHtml}
@@ -333,6 +367,7 @@ export class Backlog {
 
   private bindEvents() {
     if (!this.container) return;
+    this.clearDisposers();
 
     // Share / Team modal trigger
     this.container.querySelector('#btn-backlog-share')?.addEventListener('click', () => {
@@ -370,7 +405,7 @@ export class Backlog {
       this.showCreateSprint = false;
     });
 
-    // Sprint lifecycle actions
+    // Sprint lifecycle actions (Hold to Confirm replaces native confirm dialogs)
     this.container.querySelectorAll('.btn-start-sprint').forEach(btn => {
       btn.addEventListener('click', () => {
         const sprintId = btn.getAttribute('data-sprint-id');
@@ -379,21 +414,30 @@ export class Backlog {
     });
 
     this.container.querySelectorAll('.btn-complete-sprint').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const sprintId = btn.getAttribute('data-sprint-id');
-        if (sprintId && confirm(t('sprint.complete.confirm'))) {
-          store.completeSprint(sprintId);
-        }
-      });
+      const sprintId = btn.getAttribute('data-sprint-id');
+      if (!sprintId) return;
+      this.disposers.push(
+        bindHoldToConfirm(btn as HTMLElement, {
+          duration: 900,
+          variant: 'fill',
+          hintText: t('hold.hint'),
+          onConfirm: () => store.completeSprint(sprintId)
+        })
+      );
     });
 
     this.container.querySelectorAll('.btn-delete-sprint').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const sprintId = btn.getAttribute('data-sprint-id');
-        if (sprintId && confirm(t('sprint.delete.confirm'))) {
-          store.deleteSprint(sprintId);
-        }
-      });
+      const sprintId = btn.getAttribute('data-sprint-id');
+      if (!sprintId) return;
+      this.disposers.push(
+        bindHoldToConfirm(btn as HTMLElement, {
+          duration: 900,
+          variant: 'ring',
+          hintText: t('hold.hintDelete'),
+          stopPropagation: true,
+          onConfirm: () => store.deleteSprint(sprintId)
+        })
+      );
     });
 
     // Quick-add tasks inside a sprint or backlog
@@ -411,7 +455,7 @@ export class Backlog {
       });
     });
 
-    // Task row interactions
+    // Task row interactions with Velocity Tilt drag ghost
     this.container.querySelectorAll('.backlog-task-row').forEach(row => {
       row.addEventListener('click', (e) => {
         const target = e.target as HTMLElement;
@@ -430,11 +474,13 @@ export class Backlog {
           dragEvent.dataTransfer.effectAllowed = 'move';
           dragEvent.dataTransfer.setData('text/plain', this.dragTaskId || '');
         }
+        this.dragController.start(row as HTMLElement, dragEvent);
       });
 
       row.addEventListener('dragend', () => {
         row.classList.remove('dragging');
         this.dragTaskId = null;
+        this.dragController.stop();
       });
     });
 
@@ -452,6 +498,7 @@ export class Backlog {
       zone.addEventListener('drop', (e) => {
         e.preventDefault();
         zone.classList.remove('drag-over');
+        this.dragController.stop();
         const dragEvent = e as DragEvent;
         const taskId = dragEvent.dataTransfer?.getData('text/plain') || this.dragTaskId;
         const rawSprintId = zone.getAttribute('data-sprint-id');

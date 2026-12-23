@@ -93,6 +93,7 @@ export interface AppState {
   theme: 'dark' | 'light';
   filters: AppFilters;
   syncStatus?: SyncStatus;
+  isHydrating?: boolean;
   userEmail?: string | null;
   currentUserProfile?: UserProfile | null;
 }

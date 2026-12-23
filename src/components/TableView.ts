@@ -10,6 +10,14 @@ import {
 } from '../types';
 import { Icons } from './Icons';
 import { escapeHtml, getSprintDaysRemaining } from '../utils';
+import {
+  bindHoldToConfirm,
+  closeOriginAwareMenu,
+  observePillGliderResize,
+  openOriginAwareMenu,
+  positionPillGlider,
+  renderTableSkeleton
+} from '../interactions';
 
 type GroupByMode = 'status' | 'sprint' | 'priority' | 'none';
 type SortField = 'taskNum' | 'title' | 'status' | 'priority' | 'storyPoints' | 'dueDate';
@@ -43,6 +51,12 @@ export class TableView {
   private sortAsc = true;
   private collapsedGroups: Set<string> = new Set();
   private handleOutsideClickBound: ((e: MouseEvent) => void) | null = null;
+  private handleKeydownBound: ((e: KeyboardEvent) => void) | null = null;
+  private disposers: (() => void)[] = [];
+  private wasSkeleton = false;
+  private hasMountedOnce = false;
+  private lastProjectId: string | null = null;
+  private lastToggledGroupKey: string | null = null;
 
   public mount(container: HTMLElement) {
     this.container = container;
@@ -50,15 +64,25 @@ export class TableView {
   }
 
   public unmount() {
+    this.clearDisposers();
     if (this.handleOutsideClickBound) {
       document.removeEventListener('click', this.handleOutsideClickBound);
       this.handleOutsideClickBound = null;
+    }
+    if (this.handleKeydownBound) {
+      document.removeEventListener('keydown', this.handleKeydownBound);
+      this.handleKeydownBound = null;
     }
     if (this.unsubscribe) {
       this.unsubscribe();
       this.unsubscribe = null;
     }
     this.container = null;
+  }
+
+  private clearDisposers() {
+    this.disposers.forEach(dispose => dispose());
+    this.disposers = [];
   }
 
   private getFilteredTasks(
@@ -304,10 +328,25 @@ export class TableView {
     const state = store.getState();
     const project = store.getActiveProject();
 
+    if (state.isHydrating && !project) {
+      this.clearDisposers();
+      this.container.className = 'main-content';
+      this.container.innerHTML = renderTableSkeleton();
+      this.wasSkeleton = true;
+      return;
+    }
+
     if (!project) {
+      this.clearDisposers();
+      this.wasSkeleton = false;
       this.renderEmptyState();
       return;
     }
+
+    const shouldHandoff = this.wasSkeleton || !this.hasMountedOnce || this.lastProjectId !== project.id;
+    this.wasSkeleton = false;
+    this.hasMountedOnce = true;
+    this.lastProjectId = project.id;
 
     this.container.className = 'main-content';
 
@@ -399,11 +438,14 @@ export class TableView {
       currentUserId
     );
     const groups = this.buildGroups(project, filteredTasks);
+    const toggledGroupKey = this.lastToggledGroupKey;
+    this.lastToggledGroupKey = null;
 
     const groupsHtml = groups
       .map(group => {
         const isCollapsed = this.collapsedGroups.has(group.key);
         const totalPoints = group.tasks.reduce((sum, item) => sum + (item.storyPoints || 0), 0);
+        const chevronSquash = toggledGroupKey === group.key ? 'toggle-squash-pop' : '';
         const rowsHtml =
           group.tasks.length > 0
             ? group.tasks.map(task => this.renderTaskRow(task, project)).join('')
@@ -413,7 +455,7 @@ export class TableView {
           <div class="table-group-card ${isCollapsed ? 'collapsed' : ''}" data-group-key="${escapeHtml(group.key)}">
             <div class="table-group-header" data-toggle-group="${escapeHtml(group.key)}">
               <div class="table-group-title-wrap">
-                <span class="table-group-chevron">${Icons.chevronDown(14)}</span>
+                <span class="table-group-chevron ${chevronSquash}">${Icons.chevronDown(14)}</span>
                 <span class="column-dot" style="background-color: ${group.dotColor};"></span>
                 <span class="table-group-name">${escapeHtml(group.label)}</span>
                 <span class="column-count">${group.tasks.length}</span>
@@ -462,6 +504,9 @@ export class TableView {
       })
       .join('');
 
+    const hasSearch = state.filters.search.length > 0;
+    const isSearchExpanded = wasSearchFocused || hasSearch;
+
     this.container.innerHTML = `
       <div class="content-header">
         <div class="project-details-title">
@@ -471,7 +516,8 @@ export class TableView {
         </div>
 
         <div class="content-header-actions">
-          <div class="board-mode-switcher">
+          <div class="board-mode-switcher" id="table-mode-switcher">
+            <span class="mode-pill-glider" id="table-mode-glider" aria-hidden="true"></span>
             <button type="button" class="mode-pill ${state.filters.boardScope === 'all' ? 'active' : ''}" data-scope="all">
               ${t('board.mode.all')}
             </button>
@@ -490,7 +536,7 @@ export class TableView {
 
       <div class="toolbar">
         <div class="toolbar-filters">
-          <div class="search-input-wrapper">
+          <div class="search-input-wrapper ${isSearchExpanded ? 'expanded' : ''} ${hasSearch ? 'has-value' : ''}" id="table-search-wrapper">
             <span class="search-icon" style="display: flex; align-items: center;">${Icons.search(16)}</span>
             <input
               type="text"
@@ -499,6 +545,10 @@ export class TableView {
               placeholder="${t('board.search')}"
               value="${escapeHtml(state.filters.search)}"
             />
+            <kbd class="search-shortcut-hint" aria-hidden="true">/</kbd>
+            <button type="button" class="search-clear-btn" id="btn-table-search-clear" aria-label="${escapeHtml(t('search.clear'))}" title="${escapeHtml(t('search.clear'))}">
+              ${Icons.close(13)}
+            </button>
           </div>
 
           <div class="beera-dropdown" id="table-dropdown-priority">
@@ -553,7 +603,7 @@ export class TableView {
         </div>
       </div>
 
-      <div class="table-viewport">
+      <div class="table-viewport ${shouldHandoff ? 'handoff-enter' : ''}">
         ${groupsHtml}
       </div>
     `;
@@ -592,10 +642,26 @@ export class TableView {
 
   private bindEvents() {
     if (!this.container) return;
+    this.clearDisposers();
 
     if (this.handleOutsideClickBound) {
       document.removeEventListener('click', this.handleOutsideClickBound);
       this.handleOutsideClickBound = null;
+    }
+    if (this.handleKeydownBound) {
+      document.removeEventListener('keydown', this.handleKeydownBound);
+      this.handleKeydownBound = null;
+    }
+
+    // Tap Pill Glide for scope switcher
+    const modeSwitcher = this.container.querySelector('#table-mode-switcher') as HTMLElement | null;
+    const modeGlider = this.container.querySelector('#table-mode-glider') as HTMLElement | null;
+    if (modeSwitcher && modeGlider) {
+      const getActivePill = () => modeSwitcher.querySelector('.mode-pill.active') as HTMLElement | null;
+      positionPillGlider(modeSwitcher, modeGlider, getActivePill(), 'board-scope-glider', 'x');
+      this.disposers.push(
+        observePillGliderResize(modeSwitcher, modeGlider, getActivePill, 'board-scope-glider', 'x')
+      );
     }
 
     // Mode switcher
@@ -614,45 +680,94 @@ export class TableView {
       store.setView('backlog');
     });
 
-    // Search
-    this.container.querySelector('#table-search')?.addEventListener('input', e => {
-      const val = (e.target as HTMLInputElement).value;
-      store.setFilters({ search: val });
+    // Search Expand & Filter
+    const searchWrapper = this.container.querySelector('#table-search-wrapper') as HTMLElement | null;
+    const searchInput = this.container.querySelector('#table-search') as HTMLInputElement | null;
+    const searchClearBtn = this.container.querySelector('#btn-table-search-clear') as HTMLButtonElement | null;
+
+    if (searchInput && searchWrapper) {
+      searchInput.addEventListener('focus', () => {
+        searchWrapper.classList.add('expanded');
+      });
+      searchInput.addEventListener('blur', () => {
+        if (searchInput.value.length === 0) {
+          searchWrapper.classList.remove('expanded');
+        }
+      });
+      searchInput.addEventListener('input', e => {
+        const val = (e.target as HTMLInputElement).value;
+        store.setFilters({ search: val });
+      });
+      searchInput.addEventListener('keydown', e => {
+        if (e.key === 'Escape') {
+          if (searchInput.value.length > 0) {
+            e.preventDefault();
+            e.stopPropagation();
+            store.setFilters({ search: '' });
+          } else {
+            searchInput.blur();
+          }
+        }
+      });
+    }
+
+    searchClearBtn?.addEventListener('click', e => {
+      e.preventDefault();
+      store.setFilters({ search: '' });
+      const freshInput = this.container?.querySelector('#table-search') as HTMLInputElement | null;
+      freshInput?.focus();
     });
 
-    // Custom Dropdown triggers
+    // Origin-Aware Custom Dropdown triggers
     this.container.querySelectorAll('.beera-dropdown').forEach(dropdown => {
-      const trigger = dropdown.querySelector('.beera-dropdown-trigger');
-      trigger?.addEventListener('click', e => {
+      const trigger = dropdown.querySelector('.beera-dropdown-trigger') as HTMLElement | null;
+      const menu = dropdown.querySelector('.beera-dropdown-menu') as HTMLElement | null;
+      if (!trigger || !menu) return;
+
+      trigger.addEventListener('click', e => {
         e.stopPropagation();
         const isOpen = dropdown.classList.contains('open');
         if (!isOpen) {
-          document.getElementById('profile-menu-container')?.classList.remove('open');
-          document.getElementById('top-bar-avatar')?.setAttribute('aria-expanded', 'false');
+          closeOriginAwareMenu(
+            document.getElementById('top-bar-avatar'),
+            document.getElementById('profile-menu-container')
+          );
+          this.container?.querySelectorAll('.beera-dropdown.open').forEach(d => {
+            if (d !== dropdown) {
+              closeOriginAwareMenu(
+                d.querySelector('.beera-dropdown-trigger'),
+                d as HTMLElement
+              );
+            }
+          });
+          openOriginAwareMenu(trigger, menu, dropdown as HTMLElement, e as MouseEvent);
+        } else {
+          closeOriginAwareMenu(trigger, dropdown as HTMLElement);
         }
-        this.container?.querySelectorAll('.beera-dropdown.open').forEach(d => {
-          if (d !== dropdown) {
-            d.classList.remove('open');
-            d.querySelector('.beera-dropdown-trigger')?.setAttribute('aria-expanded', 'false');
-          }
-        });
-        dropdown.classList.toggle('open', !isOpen);
-        trigger.setAttribute('aria-expanded', String(!isOpen));
       });
     });
 
     this.handleOutsideClickBound = (e: MouseEvent) => {
       this.container?.querySelectorAll('.beera-dropdown.open').forEach(d => {
         if (!d.contains(e.target as Node)) {
-          d.classList.remove('open');
-          d.querySelector('.beera-dropdown-trigger')?.setAttribute('aria-expanded', 'false');
+          closeOriginAwareMenu(d.querySelector('.beera-dropdown-trigger'), d as HTMLElement);
         }
       });
     };
+    this.handleKeydownBound = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        this.container?.querySelectorAll('.beera-dropdown.open').forEach(d => {
+          closeOriginAwareMenu(d.querySelector('.beera-dropdown-trigger'), d as HTMLElement);
+        });
+      }
+    };
     document.addEventListener('click', this.handleOutsideClickBound);
+    document.addEventListener('keydown', this.handleKeydownBound);
 
     this.container.querySelectorAll('#table-dropdown-priority .beera-dropdown-item').forEach(item => {
       item.addEventListener('click', () => {
+        const dropdown = item.closest('.beera-dropdown') as HTMLElement | null;
+        closeOriginAwareMenu(dropdown?.querySelector('.beera-dropdown-trigger') || null, dropdown);
         const val = item.getAttribute('data-value') as TaskPriority | 'all';
         store.setFilters({ priority: val });
       });
@@ -660,6 +775,8 @@ export class TableView {
 
     this.container.querySelectorAll('#table-dropdown-tag .beera-dropdown-item').forEach(item => {
       item.addEventListener('click', () => {
+        const dropdown = item.closest('.beera-dropdown') as HTMLElement | null;
+        closeOriginAwareMenu(dropdown?.querySelector('.beera-dropdown-trigger') || null, dropdown);
         const val = item.getAttribute('data-value') || 'all';
         store.setFilters({ tag: val });
       });
@@ -667,6 +784,8 @@ export class TableView {
 
     this.container.querySelectorAll('#table-dropdown-assignee .beera-dropdown-item').forEach(item => {
       item.addEventListener('click', () => {
+        const dropdown = item.closest('.beera-dropdown') as HTMLElement | null;
+        closeOriginAwareMenu(dropdown?.querySelector('.beera-dropdown-trigger') || null, dropdown);
         const val = item.getAttribute('data-value') || 'all';
         store.setFilters({ assignee: val });
       });
@@ -674,6 +793,8 @@ export class TableView {
 
     this.container.querySelectorAll('#table-dropdown-groupby .beera-dropdown-item').forEach(item => {
       item.addEventListener('click', () => {
+        const dropdown = item.closest('.beera-dropdown') as HTMLElement | null;
+        closeOriginAwareMenu(dropdown?.querySelector('.beera-dropdown-trigger') || null, dropdown);
         const val = item.getAttribute('data-value') as GroupByMode;
         if (val) {
           this.groupBy = val;
@@ -683,11 +804,12 @@ export class TableView {
       });
     });
 
-    // Group collapse toggles
+    // Group collapse toggles with chevron squash
     this.container.querySelectorAll('.table-group-header').forEach(header => {
       header.addEventListener('click', () => {
         const groupKey = header.getAttribute('data-toggle-group');
         if (groupKey === null) return;
+        this.lastToggledGroupKey = groupKey;
         if (this.collapsedGroups.has(groupKey)) {
           this.collapsedGroups.delete(groupKey);
         } else {
@@ -805,15 +927,19 @@ export class TableView {
       });
     });
 
-    // Delete row
+    // Delete row (Hold to Confirm ring, no native confirm dialog)
     this.container.querySelectorAll('.table-row-delete').forEach(btn => {
-      btn.addEventListener('click', e => {
-        e.stopPropagation();
-        const taskId = btn.getAttribute('data-task-id');
-        if (taskId && confirm(t('task.modal.delete.confirm'))) {
-          store.deleteTask(taskId);
-        }
-      });
+      const taskId = btn.getAttribute('data-task-id');
+      if (!taskId) return;
+      this.disposers.push(
+        bindHoldToConfirm(btn as HTMLElement, {
+          duration: 850,
+          variant: 'ring',
+          hintText: t('hold.hintDelete'),
+          stopPropagation: true,
+          onConfirm: () => store.deleteTask(taskId)
+        })
+      );
     });
 
     // Quick add row per group
